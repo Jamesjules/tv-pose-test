@@ -35,7 +35,7 @@ class GameView(ctx: Context) : View(ctx) {
     private val prefs = ctx.getSharedPreferences("posetest", 0)
     private val tracker = Tracker()
     private val games: List<Game> = listOf(
-        BubbleGame(), FruitGame(), DodgeGame(), FitnessGame(true), BalloonGame(),
+        BubbleGame(), FruitGame(), DodgeGame(), FitnessGame(true), WorkoutGame(), BalloonGame(),
         MemoryGame(), MoleGame(), CatchGame(), QuizGame(), PoseGame())
     private var selected = 0
     private var current: Game? = null

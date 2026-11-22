@@ -834,3 +834,202 @@ class BalloonGame : Game("balloon", "Balloon Keep-Up", "Keep the balloons in the
         paint.color = withAlpha(Color.WHITE, 200); c.drawOval(RectF(cx - s * 0.3f, cy - s * 0.55f, cx - s * 0.12f, cy - s * 0.25f), paint)
     }
 }
+
+// ======================= Buddy Workout (guided exercise, inspired by the "lazy friends" video) =======================
+class WorkoutGame : Game("workout", "Buddy Workout", "A guided workout: warm up, punch, knock, throw, point and shake!") {
+    override val hint = "Follow the prompts!"
+    override val tag = "1-4 players - full workout"
+    override val color = Color.rgb(70, 160, 250)
+    override val bgTop = Color.rgb(24, 56, 150)
+    override val bgBottom = Color.rgb(70, 150, 235)
+    override val roundMs = 0L
+    override val joinLate = false
+
+    // type: 0 punch, 1 knock, 2 point, 3 throw, 4 shake, 5 warm up, 6 cool down  (type, duration ms)
+    private val script = arrayOf(
+        intArrayOf(5, 8000), intArrayOf(0, 10000), intArrayOf(1, 8000), intArrayOf(2, 8000), intArrayOf(3, 10000), intArrayOf(4, 8000),
+        intArrayOf(0, 10000), intArrayOf(2, 8000), intArrayOf(3, 10000), intArrayOf(1, 8000), intArrayOf(4, 8000), intArrayOf(6, 8000))
+    private val names = arrayOf("PUNCH!", "KNOCK KNOCK!", "POINT!", "THROW IT!", "SHAKE IT!", "LET'S WARM UP!", "COOL DOWN")
+    private val tips = arrayOf("Punch the lazy buddies", "Knock fast on the door", "Hold a hand on the glow", "Swipe the buddies away", "Shake your hands fast", "Swing your arms", "Slow, big arm circles")
+    private val target = floatArrayOf(0f, 0f, 0f, 0f, 8f, 6f, 4f)     // hand travel (in screen heights) for a full meter
+
+    private class Bud(var x: Float, val y: Float, val vx: Float, val born: Long, val color: Int)
+    private val buds = ArrayList<Bud>()
+    private val budColors = intArrayOf(Color.rgb(245, 245, 255), Color.rgb(255, 200, 215), Color.rgb(255, 232, 150), Color.rgb(190, 240, 210), Color.rgb(240, 190, 110))
+    private val prev = Array(4) { FloatArray(HANDS.size * 2) { -1f } }
+    private val lastTs = LongArray(4)
+    private val energy = FloatArray(4)
+    private val holdStart = LongArray(4)
+    private var step = -1
+    private var stepStart = 0L
+    private var lastSpawn = 0L
+    private var doorHp = 8
+    private var doorHitAt = 0L
+    private var mx = 0f
+    private var my = 0f
+    private val paint = fillP()
+    private val line = lineP()
+    private val txt = textP().apply { setShadowLayer(6f, 2f, 2f, Color.BLACK) }
+
+    override fun onReset(now: Long) {
+        step = -1; stepStart = 0L; buds.clear(); energy.fill(0f); lastTs.fill(0L); for (a in prev) a.fill(-1f)
+        doorHp = 8; lastSpawn = 0L; holdStart.fill(0L)
+    }
+
+    private fun endStep(players: List<Player>, w: Float, h: Float) {
+        val type = script[step][0]
+        if (type < 4) return
+        for (p in players) {
+            val s = p.slot
+            if (!joined[s]) continue
+            val prog = (energy[s] / (h * target[type])).coerceIn(0f, 1f)
+            val pts = (prog * (if (type == 4) 10 else 5)).toInt()
+            scores[s] += pts
+            if (pts > 0) { Sfx.pop(); Fx.text(p.x(0, w), p.y(0, h) - h * 0.12f, "+$pts", PLAYER_COLORS[s], true) }
+        }
+    }
+
+    override fun update(now: Long, dt: Long, players: List<Player>, w: Float, h: Float) {
+        if (step < 0 || now - stepStart >= script[step][1]) {
+            if (step >= 0) endStep(players, w, h)
+            step++
+            if (step >= script.size) { finish(); return }
+            stepStart = now; buds.clear(); energy.fill(0f); doorHp = 8; lastSpawn = 0L; holdStart.fill(0L)
+            mx = w * (0.25f + 0.5f * Random.nextFloat()); my = h * (0.3f + 0.35f * Random.nextFloat())
+            Sfx.tick()
+        }
+        val type = script[step][0]
+        val n = max(1, players.size)
+        val r = min(w, h) * 0.075f
+
+        if (type == 0 && now - lastSpawn > (900f / (1f + 0.3f * (n - 1))).toLong() && buds.size < 4 + n) {
+            buds.add(Bud(w * (0.12f + 0.76f * Random.nextFloat()), h * (0.28f + 0.5f * Random.nextFloat()), 0f, now, budColors[Random.nextInt(5)])); lastSpawn = now
+        }
+        if (type == 3 && now - lastSpawn > (800f / (1f + 0.3f * (n - 1))).toLong()) {
+            val fromLeft = Random.nextBoolean()
+            val v = h * (0.0006f + 0.0003f * Random.nextFloat())
+            buds.add(Bud(if (fromLeft) -r else w + r, h * (0.28f + 0.5f * Random.nextFloat()), if (fromLeft) v else -v, now, budColors[Random.nextInt(5)])); lastSpawn = now
+        }
+        for (b in buds) if (b.vx != 0f) b.x += b.vx * dt
+        buds.removeAll { (type == 0 && now - it.born > 3500L) || (type == 3 && (it.x < -r * 2f || it.x > w + r * 2f)) }
+
+        if (type == 2) {
+            for (p in players) {
+                val s = p.slot
+                if (!joined[s]) continue
+                val near = HANDS.any { i -> i < p.n && hypot(p.x(i, w) - mx, p.y(i, h) - my) < r * 1.5f }
+                if (near) {
+                    if (holdStart[s] == 0L) holdStart[s] = now
+                    if (now - holdStart[s] >= 700L) {
+                        scores[s] += 2; Sfx.pop()
+                        Fx.burst(mx, my, PLAYER_COLORS[s], 18, 0.5f, h * 0.009f); Fx.text(mx, my - r, "+2", PLAYER_COLORS[s], true)
+                        holdStart.fill(0L)
+                        mx = w * (0.2f + 0.6f * Random.nextFloat()); my = h * (0.28f + 0.4f * Random.nextFloat())
+                    }
+                } else holdStart[s] = 0L
+            }
+        }
+
+        for (p in players) {
+            val s = p.slot
+            if (!joined[s] || p.ts == lastTs[s]) continue
+            val prevTs = lastTs[s]; lastTs[s] = p.ts
+            val frameDt = p.ts - prevTs
+            val pv = prev[s]
+            for ((k, i) in HANDS.withIndex()) {
+                if (i >= p.n) continue
+                val hx = p.x(i, w); val hy = p.y(i, h)
+                val px = pv[k * 2]; val py = pv[k * 2 + 1]
+                pv[k * 2] = hx; pv[k * 2 + 1] = hy
+                if (prevTs == 0L || px < 0f || frameDt <= 0L) continue
+                val dist = hypot(hx - px, hy - py)
+                energy[s] += dist
+                if (type == 2 || type >= 4) continue
+                if (dist / frameDt < h * 0.0005f) continue
+                if (type == 1) {
+                    if (segDist(w / 2f, h * 0.5f, px, py, hx, hy) < h * 0.24f) {
+                        doorHp--; doorHitAt = now; scores[s]++; Sfx.pop()
+                        Fx.burst(hx, hy, Color.rgb(255, 220, 120), 8, 0.35f, h * 0.007f)
+                        if (doorHp <= 0) {
+                            scores[s] += 5; doorHp = 8; Sfx.over()
+                            Fx.burst(w / 2f, h * 0.5f, Color.rgb(255, 220, 120), 36, 0.7f, h * 0.012f); Fx.text(w / 2f, h * 0.36f, "OPEN! +5", PLAYER_COLORS[s], true)
+                        }
+                    }
+                } else {
+                    var idx = buds.size - 1
+                    while (idx >= 0) {
+                        val b = buds[idx]
+                        if (segDist(b.x, b.y, px, py, hx, hy) < r * 1.25f) {
+                            scores[s]++; Sfx.pop()
+                            Fx.burst(b.x, b.y, b.color, 14, 0.5f, h * 0.008f); Fx.text(b.x, b.y - r, if (type == 0) "POW!" else "WHOOSH!", PLAYER_COLORS[s])
+                            buds.removeAt(idx)
+                        }
+                        idx--
+                    }
+                }
+            }
+        }
+    }
+
+    private fun blob(c: Canvas, x: Float, y: Float, r: Float, col: Int, bounce: Float) {
+        val rx = r * (1f + 0.08f * bounce); val ry = r * 0.85f * (1f - 0.08f * bounce)
+        paint.color = col; c.drawOval(RectF(x - rx, y - ry, x + rx, y + ry), paint)
+        line.color = Color.rgb(30, 40, 90); line.strokeWidth = r * 0.07f; c.drawOval(RectF(x - rx, y - ry, x + rx, y + ry), line)
+        paint.color = Color.rgb(30, 40, 90)
+        c.drawCircle(x - rx * 0.35f, y - ry * 0.12f, r * 0.08f, paint); c.drawCircle(x + rx * 0.35f, y - ry * 0.12f, r * 0.08f, paint)
+        paint.color = withAlpha(Color.rgb(255, 120, 150), 150)
+        c.drawCircle(x - rx * 0.62f, y + ry * 0.12f, r * 0.12f, paint); c.drawCircle(x + rx * 0.62f, y + ry * 0.12f, r * 0.12f, paint)
+        line.strokeWidth = r * 0.05f; c.drawArc(RectF(x - r * 0.12f, y + ry * 0.02f, x + r * 0.12f, y + ry * 0.3f), 0f, 180f, false, line)
+    }
+
+    override fun draw(c: Canvas, w: Float, h: Float, players: List<Player>) {
+        if (step < 0 || step >= script.size) return
+        val now = GameClock.now()
+        val type = script[step][0]
+        val r = min(w, h) * 0.075f
+        val el = (now - stepStart).toFloat()
+        drawCenterText(c, txt, names[type], w / 2, h * 0.19f, h * 0.085f * (1f + 0.25f * max(0f, 1f - el / 300f)), Color.WHITE)
+        drawCenterText(c, txt, tips[type], w / 2, h * 0.25f, h * 0.034f, withAlpha(Color.WHITE, 220))
+        val frac = (el / script[step][1]).coerceIn(0f, 1f)
+        paint.color = withAlpha(Color.WHITE, 60); c.drawRoundRect(RectF(w * 0.3f, h * 0.275f, w * 0.7f, h * 0.288f), 8f, 8f, paint)
+        paint.color = Color.rgb(255, 220, 90); c.drawRoundRect(RectF(w * 0.3f, h * 0.275f, w * 0.3f + w * 0.4f * frac, h * 0.288f), 8f, 8f, paint)
+
+        if (type == 0 || type == 3) {
+            for (b in buds) blob(c, b.x, b.y + sin(now / 250f + b.x) * h * 0.008f, r, b.color, sin(now / 200f + b.x))
+        } else if (type == 1) {
+            val shake = if (now - doorHitAt < 200L) sin(now / 20f) * h * 0.012f else 0f
+            val dw = h * 0.28f; val dh = h * 0.42f
+            val dr = RectF(w / 2 - dw / 2 + shake, h * 0.5f - dh / 2, w / 2 + dw / 2 + shake, h * 0.5f + dh / 2)
+            paint.color = Color.rgb(150, 100, 55); c.drawRoundRect(dr, 24f, 24f, paint)
+            paint.color = Color.rgb(120, 78, 40)
+            c.drawRoundRect(RectF(dr.left + dw * 0.12f, dr.top + dh * 0.08f, dr.right - dw * 0.12f, dr.top + dh * 0.45f), 12f, 12f, paint)
+            c.drawRoundRect(RectF(dr.left + dw * 0.12f, dr.top + dh * 0.52f, dr.right - dw * 0.12f, dr.bottom - dh * 0.08f), 12f, 12f, paint)
+            paint.color = Color.rgb(250, 200, 60); c.drawCircle(dr.right - dw * 0.16f, dr.centerY(), dw * 0.05f, paint)
+            paint.color = withAlpha(Color.BLACK, 120); c.drawRoundRect(RectF(dr.left, dr.bottom + h * 0.02f, dr.right, dr.bottom + h * 0.04f), 8f, 8f, paint)
+            paint.color = Color.rgb(255, 120, 90); c.drawRoundRect(RectF(dr.left, dr.bottom + h * 0.02f, dr.left + dw * doorHp / 8f, dr.bottom + h * 0.04f), 8f, 8f, paint)
+        } else if (type == 2) {
+            val pulse = 1f + 0.1f * sin(now / 150f)
+            paint.color = withAlpha(Color.rgb(255, 235, 120), 70); c.drawCircle(mx, my, r * 2.1f * pulse, paint)
+            paint.color = withAlpha(Color.rgb(255, 235, 120), 150); c.drawCircle(mx, my, r * 1.4f * pulse, paint)
+            line.color = Color.WHITE; line.strokeWidth = 6f; c.drawCircle(mx, my, r * 1.4f * pulse, line)
+            var best = 0L
+            for (s in 0 until 4) if (holdStart[s] != 0L) best = max(best, now - holdStart[s])
+            if (best > 0L) { line.color = Color.rgb(90, 230, 120); line.strokeWidth = 10f; c.drawArc(RectF(mx - r * 1.7f, my - r * 1.7f, mx + r * 1.7f, my + r * 1.7f), -90f, 360f * (best / 700f).coerceIn(0f, 1f), false, line) }
+        } else {
+            for (s in 0 until 4) if (joined[s]) {
+                val pr = pillRect(s, w, h)
+                val prog = (energy[s] / (h * target[type])).coerceIn(0f, 1f)
+                val bar = RectF(pr.left, pr.top - h * 0.045f, pr.right, pr.top - h * 0.015f)
+                paint.color = withAlpha(Color.BLACK, 120); c.drawRoundRect(bar, 14f, 14f, paint)
+                paint.color = PLAYER_COLORS[s]; c.drawRoundRect(RectF(bar.left, bar.top, bar.left + bar.width() * prog, bar.bottom), 14f, 14f, paint)
+            }
+            drawCenterText(c, txt, "Keep moving - fill your bar!", w / 2, h * 0.34f, h * 0.034f, withAlpha(Color.WHITE, 220))
+        }
+    }
+
+    override fun drawIcon(c: Canvas, cx: Float, cy: Float, s: Float) {
+        blob(c, cx + s * 0.25f, cy, s * 0.7f, Color.rgb(245, 245, 255), 0f)
+        paint.color = Color.rgb(255, 190, 150); c.drawCircle(cx - s * 0.7f, cy + s * 0.1f, s * 0.3f, paint)
+        line.color = Color.rgb(30, 40, 90); line.strokeWidth = s * 0.06f; c.drawCircle(cx - s * 0.7f, cy + s * 0.1f, s * 0.3f, line)
+    }
+}
