@@ -1,4 +1,4 @@
-# Pose Play v0.9 (RAZ Corp)
+# Pose Play v0.10 (RAZ Corp)
 
 Phone = camera + tracking (up to 4 people), TV = menu + games. Or the TV alone with its own camera.
 12 games incl. Music Studio (bongo, tabla, strings, xylophone, play-a-song), Buddy Workout, Balloon Keep-Up, Quiz Zones (130+ questions).

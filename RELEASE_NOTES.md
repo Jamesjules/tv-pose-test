@@ -1,8 +1,7 @@
-## Pose Play 0.9
+## Pose Play 0.10
 
-- NEW: Music Studio - play bongo, tabla, strings and a xylophone with your hands, or follow the lights to play a song
-- NEW: Updates from GitHub (Settings > Updates) and from the phone (Update button)
-- NEW: Welcome screen with camera positioning guide
-- NEW: Star ratings per game, category tags, redesigned menu, real sound effects
-- NEW: App icon and Android TV banner
-- Buddy Workout, Balloon Keep-Up and Quiz Zones (130+ questions) from earlier versions included
+- Music Studio: full drum kit (kick, snare, hi-hat open/closed, 3 toms, crash, ride, cowbell, tambourine)
+- Play a song: only the glowing bar answers - other bars stay silent while you move your hand
+- Exit button in the main menu (with confirmation); BACK on the main menu also asks to exit
+- Pause fixed and made reliable in every game: clasp both hands above your head, or use the corner button, remote or phone
+- Volume setting (Off / Low / Medium / High)

@@ -50,10 +50,16 @@ fun pillRect(s: Int, w: Float, h: Float): RectF {
 
 object Settings {
     var lite = false
-    var sound = true
+    var volume = 3                    // 0 off, 1 low, 2 medium, 3 high
     var debug = false
-    fun load(p: SharedPreferences) { lite = p.getBoolean("lite", false); sound = p.getBoolean("sound", true); debug = p.getBoolean("debug", false) }
-    fun save(p: SharedPreferences) { p.edit().putBoolean("lite", lite).putBoolean("sound", sound).putBoolean("debug", debug).apply() }
+    val sound: Boolean get() = volume > 0
+    fun gain(): Float = floatArrayOf(0f, 0.35f, 0.65f, 1f)[volume.coerceIn(0, 3)]
+    fun load(p: SharedPreferences) {
+        lite = p.getBoolean("lite", false)
+        volume = if (p.contains("volume")) p.getInt("volume", 3) else (if (p.getBoolean("sound", true)) 3 else 0)
+        debug = p.getBoolean("debug", false)
+    }
+    fun save(p: SharedPreferences) { p.edit().putBoolean("lite", lite).putInt("volume", volume).putBoolean("debug", debug).apply() }
 }
 
 /**
@@ -160,8 +166,9 @@ object Sfx {
     private val ids = IntArray(8)
     val instNames = arrayOf("inst_bongo_hi", "inst_bongo_lo", "inst_tabla_na", "inst_tabla_tin", "inst_tabla_ge",
         "inst_string_0", "inst_string_1", "inst_string_2", "inst_string_3", "inst_string_4", "inst_string_5", "inst_string_6", "inst_string_7",
-        "inst_xylo_0", "inst_xylo_1", "inst_xylo_2", "inst_xylo_3", "inst_xylo_4", "inst_xylo_5", "inst_xylo_6", "inst_xylo_7")
-    private val instIds = IntArray(21)
+        "inst_xylo_0", "inst_xylo_1", "inst_xylo_2", "inst_xylo_3", "inst_xylo_4", "inst_xylo_5", "inst_xylo_6", "inst_xylo_7",
+        "drum_kick", "drum_snare", "drum_hihat_closed", "drum_hihat_open", "drum_tom_hi", "drum_tom_mid", "drum_tom_low", "drum_crash", "drum_ride", "drum_cowbell", "drum_tambourine")
+    private val instIds = IntArray(32)
 
     private fun build(streams: Int): SoundPool = SoundPool.Builder().setMaxStreams(streams).setAudioAttributes(
         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
@@ -188,12 +195,12 @@ object Sfx {
 
     private fun play(i: Int, rate: Float = 1f, vol: Float = 1f) {
         if (!Settings.sound) return
-        try { pool?.play(ids[i], vol, vol, 1, 0, rate) } catch (_: Throwable) {}
+        val v = vol * Settings.gain(); try { pool?.play(ids[i], v, v, 1, 0, rate) } catch (_: Throwable) {}
     }
 
     fun playInst(i: Int, vol: Float) {
         if (!Settings.sound) return
-        try { mpool?.play(instIds[i], vol, vol, 1, 0, 1f) } catch (_: Throwable) {}
+        val v = vol * Settings.gain(); try { mpool?.play(instIds[i], v, v, 1, 0, 1f) } catch (_: Throwable) {}
     }
 
     fun pop() = play(0, 0.9f + 0.3f * kotlin.random.Random.nextFloat())

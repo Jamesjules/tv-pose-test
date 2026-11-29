@@ -93,6 +93,7 @@ class MainActivity : Activity() {
             val gv = GameView(this)
             gv.onToggleCamera = { useUvc = !useUvc; startSource() }
             gv.onUpdate = { updateAction() }
+            gv.onExit = { finish() }
             game = gv
             setContentView(gv)
         } else buildPhoneUi()
