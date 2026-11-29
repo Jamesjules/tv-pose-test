@@ -6,8 +6,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.os.SystemClock
 import android.content.SharedPreferences
 import kotlin.math.abs
@@ -152,12 +153,57 @@ class Tracker {
 }
 
 object Sfx {
-    private val tg: ToneGenerator? = try { ToneGenerator(AudioManager.STREAM_MUSIC, 70) } catch (e: Throwable) { null }
-    private fun beep(t: Int, ms: Int) { if (!Settings.sound) return; try { tg?.startTone(t, ms) } catch (_: Throwable) {} }
-    fun pop() = beep(ToneGenerator.TONE_PROP_BEEP, 60)
-    fun hit() = beep(ToneGenerator.TONE_PROP_NACK, 150)
-    fun tick() = beep(ToneGenerator.TONE_PROP_ACK, 80)
-    fun over() = beep(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 400)
+    private var pool: SoundPool? = null
+    private var mpool: SoundPool? = null
+    private var appCtx: Context? = null
+    private val names = arrayOf("sfx_pop", "sfx_coin", "sfx_hit", "sfx_tick", "sfx_go", "sfx_win", "sfx_whoosh", "sfx_select")
+    private val ids = IntArray(8)
+    val instNames = arrayOf("inst_bongo_hi", "inst_bongo_lo", "inst_tabla_na", "inst_tabla_tin", "inst_tabla_ge",
+        "inst_string_0", "inst_string_1", "inst_string_2", "inst_string_3", "inst_string_4", "inst_string_5", "inst_string_6", "inst_string_7",
+        "inst_xylo_0", "inst_xylo_1", "inst_xylo_2", "inst_xylo_3", "inst_xylo_4", "inst_xylo_5", "inst_xylo_6", "inst_xylo_7")
+    private val instIds = IntArray(21)
+
+    private fun build(streams: Int): SoundPool = SoundPool.Builder().setMaxStreams(streams).setAudioAttributes(
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+
+    private fun resId(n: String): Int { val c = appCtx ?: return 0; return c.resources.getIdentifier(n, "raw", c.packageName) }
+
+    fun init(ctx: Context) {
+        if (pool != null) return
+        appCtx = ctx.applicationContext
+        try {
+            val p = build(8); pool = p
+            for (i in names.indices) { val r = resId(names[i]); if (r != 0) ids[i] = p.load(appCtx, r, 1) }
+        } catch (_: Throwable) {}
+    }
+
+    /** Loads the instrument samples the first time the Music Studio opens. */
+    fun loadInstruments() {
+        if (mpool != null) return
+        try {
+            val p = build(16); mpool = p
+            for (i in instNames.indices) { val r = resId(instNames[i]); if (r != 0) instIds[i] = p.load(appCtx, r, 1) }
+        } catch (_: Throwable) {}
+    }
+
+    private fun play(i: Int, rate: Float = 1f, vol: Float = 1f) {
+        if (!Settings.sound) return
+        try { pool?.play(ids[i], vol, vol, 1, 0, rate) } catch (_: Throwable) {}
+    }
+
+    fun playInst(i: Int, vol: Float) {
+        if (!Settings.sound) return
+        try { mpool?.play(instIds[i], vol, vol, 1, 0, 1f) } catch (_: Throwable) {}
+    }
+
+    fun pop() = play(0, 0.9f + 0.3f * kotlin.random.Random.nextFloat())
+    fun coin() = play(1)
+    fun hit() = play(2)
+    fun tick() = play(3)
+    fun go() = play(4)
+    fun over() = play(5)
+    fun whoosh() = play(6)
+    fun select() = play(7)
 }
 
 /** Base class: handles countdown, play phase, round timer. Games implement update() and draw() and their look. */
@@ -174,6 +220,11 @@ abstract class Game(val key: String, val title: String, val desc: String) {
     open val bgBottom: Int = Color.rgb(40, 20, 70)
     abstract val hint: String
     open val tag: String = "1-4 players"
+    open val category: String = "Arcade"
+    open val starAt: IntArray = intArrayOf(10, 25, 45)
+    open val countdownMs: Long = 3000L
+    fun starsFor(v: Int): Int = starAt.count { v >= it }
+    open fun onKey(k: Int): Boolean = false
     open fun fmtBest(score: Int): String = score.toString()
     open fun bestValue(): Int = (0 until 4).filter { joined[it] }.maxOfOrNull { scores[it] } ?: 0
     open fun resultHeadline(ranked: List<Int>): String? = null
@@ -188,7 +239,7 @@ abstract class Game(val key: String, val title: String, val desc: String) {
     fun tick(now: Long, players: List<Player>, w: Float, h: Float) {
         if (phase == 0) {
             players.forEach { joined[it.slot] = true }
-            if (now - phaseStart >= 3000) { phase = 1; phaseStart = now; last = now; onStart(now) }
+            if (now - phaseStart >= countdownMs) { phase = 1; phaseStart = now; last = now; onStart(now) }
         } else if (phase == 1) {
             if (joinLate) players.forEach { joined[it.slot] = true }
             val dt = (now - last).coerceIn(0L, 100L)

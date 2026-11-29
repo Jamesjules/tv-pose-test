@@ -1,5 +1,6 @@
-# Pose Play v0.8 (RAZ Corp)
+# Pose Play v0.9 (RAZ Corp)
 
-New: Buddy Workout - a guided exercise game (warm up, punch, knock, point, throw, shake, cool down) with cute buddies to hit.
-Other games: Bubble Pop, Fruit Slice, Meteor Dodge, Jumping Jacks, Balloon Keep-Up, Memory Match, Whack-a-Mole, Fruit Catch, Quiz Zones, Pose Match.
+Phone = camera + tracking (up to 4 people), TV = menu + games. Or the TV alone with its own camera.
+12 games incl. Music Studio (bongo, tabla, strings, xylophone, play-a-song), Buddy Workout, Balloon Keep-Up, Quiz Zones (130+ questions).
 Menus: raise a hand to move a pointer, hold over a button for 1 second. Remote: arrows + OK, BACK = pause/back.
+Updates: see SETUP_UPDATES.md. Design assets (icon, banner) are in /design. Fonts: put heading.ttf / body.ttf in app/src/main/assets/fonts/.

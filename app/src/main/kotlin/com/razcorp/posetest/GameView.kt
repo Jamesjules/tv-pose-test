@@ -11,16 +11,16 @@ import android.graphics.PointF
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** TV screen: animated menu grid, games with effects, pause menu, settings, results. 1-4 players. */
+/** TV screen: welcome, animated menu grid, games with effects, pause menu, settings, results. 1-4 players. */
 class GameView(ctx: Context) : View(ctx) {
     private class Frame(val poses: List<FloatArray>, val ts: Long)
     private class Cur(val slot: Int, val pt: PointF)
@@ -30,33 +30,42 @@ class GameView(ctx: Context) : View(ctx) {
     @Volatile private var thumbAt = 0L
     @Volatile var info: String = ""
     @Volatile var cameraLabel: String = "Camera2"
+    @Volatile var updateLabel: String = "Check now"
+    @Volatile var updateBanner: String = ""
+    @Volatile var versionLabel: String = ""
     var onToggleCamera: (() -> Unit)? = null
+    var onUpdate: (() -> Unit)? = null
 
     private val prefs = ctx.getSharedPreferences("posetest", 0)
     private val tracker = Tracker()
     private val games: List<Game> = listOf(
         BubbleGame(), FruitGame(), DodgeGame(), FitnessGame(true), WorkoutGame(), BalloonGame(),
-        MemoryGame(), MoleGame(), CatchGame(), QuizGame(), PoseGame())
+        MemoryGame(), MoleGame(), CatchGame(), QuizGame(), PoseGame(), MusicGame())
     private var selected = 0
     private var current: Game? = null
     private var inSettings = false
     private var setSel = 0
     private var menuAt = 0L
-    private val cardStart = LongArray(12)
+    private val cardStart = LongArray(16)
+    private val cardScale = FloatArray(16) { 1f }
     private var hoverIdx = -1
     private var savedResult = false
     private var newBest = false
     private var lastCount = -1
+    private var goPlayed = false
     private var lastFrame = 0L
     private var paused = false
     private var pausedRealAt = 0L
     private var pauseSel = 0
     private var pauseHoverStart = 0L
     private var confettiDone = false
+    private var intro = false
+    private var fitSince = 0L
+    private var fadeStart = SystemClock.elapsedRealtime()
     private val curS = arrayOfNulls<PointF>(4)
 
-    private val MENU_TOP = Color.rgb(10, 14, 36)
-    private val MENU_BOT = Color.rgb(52, 20, 86)
+    private val MENU_TOP = Theme.ink
+    private val MENU_BOT = Theme.grapeDark
     private var bgBmp: Bitmap? = null
     private var bgKey = 0
     private val bgPaint = Paint().apply { isFilterBitmap = true }
@@ -65,24 +74,27 @@ class GameView(ctx: Context) : View(ctx) {
     private var titleShaderW = 0f
     private val path = Path()
 
-    private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD }
+    private val title = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Theme.heading }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
     private val bone = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val center = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; setShadowLayer(8f, 3f, 3f, Color.BLACK) }
-    private val left = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT; typeface = Typeface.DEFAULT_BOLD }
-    private val right = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT; typeface = Typeface.DEFAULT_BOLD }
+    private val center = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.heading; setShadowLayer(8f, 3f, 3f, Color.BLACK) }
+    private val left = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.LEFT; typeface = Theme.heading }
+    private val right = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.RIGHT; typeface = Theme.heading }
     private val bones = intArrayOf(11,12, 11,13, 13,15, 12,14, 14,16, 11,23, 12,24, 23,24, 23,25, 25,27, 24,26, 26,28)
     private val handIdx = intArrayOf(15, 16, 19, 20)
+
+    init {
+        Settings.load(prefs)
+        intro = !prefs.getBoolean("intro_done", false)
+    }
 
     fun setFrame(poses: List<FloatArray>) { latest = Frame(poses, SystemClock.elapsedRealtime()) }
     fun setThumb(b: Bitmap) { thumb = b; thumbAt = SystemClock.elapsedRealtime() }
     val inMenu: Boolean get() = current == null
     fun inGame(): Boolean = current != null
-
-    init { Settings.load(prefs) }
 
     private fun ctext(c: Canvas, t: String, x: Float, y: Float, size: Float, col: Int = Color.WHITE, a: Int = 255) {
         center.textSize = size; center.color = withAlpha(col, a); c.drawText(t, x, y, center)
@@ -98,23 +110,28 @@ class GameView(ctx: Context) : View(ctx) {
     private fun rtext(c: Canvas, t: String, x: Float, y: Float, size: Float, col: Int = Color.WHITE) {
         right.textSize = size; right.color = col; c.drawText(t, x, y, right)
     }
+    private fun fade() { fadeStart = SystemClock.elapsedRealtime() }
 
     // ---------- state ----------
     fun backToMenu() {
         current = null; inSettings = false; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L)
-        paused = false; GameClock.resume(); Fx.clear()
+        paused = false; GameClock.resume(); Fx.clear(); fade()
     }
 
     private fun startGame(i: Int) {
-        paused = false; GameClock.resume(); Fx.clear()
+        paused = false; GameClock.resume(); Fx.clear(); fade(); Sfx.select()
         val now = GameClock.now()
         val g = games[i]
         selected = i; current = g
         g.reset(now, tracker.players(SystemClock.elapsedRealtime()))
-        savedResult = false; newBest = false; lastCount = -1; confettiDone = false; cardStart.fill(0L); pauseHoverStart = 0L
+        savedResult = false; newBest = false; lastCount = -1; goPlayed = false; confettiDone = false; cardStart.fill(0L); pauseHoverStart = 0L
     }
 
-    private fun openSettings() { inSettings = true; setSel = 0; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L) }
+    private fun openSettings() { inSettings = true; setSel = 0; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L); fade(); Sfx.select() }
+
+    private fun finishIntro() {
+        intro = false; prefs.edit().putBoolean("intro_done", true).apply(); menuAt = SystemClock.elapsedRealtime(); fade(); Sfx.coin()
+    }
 
     fun togglePause() {
         val g = current ?: return
@@ -125,7 +142,8 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     fun onBack(): Boolean {
-        if (inSettings) { inSettings = false; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L); return true }
+        if (intro) { finishIntro(); return true }
+        if (inSettings) { inSettings = false; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L); fade(); return true }
         val g = current ?: return false
         if (g.phase == 2) backToMenu() else togglePause()
         return true
@@ -141,22 +159,25 @@ class GameView(ctx: Context) : View(ctx) {
             0 -> Settings.lite = !Settings.lite
             1 -> Settings.sound = !Settings.sound
             2 -> onToggleCamera?.invoke()
-            3 -> Settings.debug = !Settings.debug
-            else -> { inSettings = false; menuAt = SystemClock.elapsedRealtime() }
+            3 -> onUpdate?.invoke()
+            4 -> Settings.debug = !Settings.debug
+            else -> { inSettings = false; menuAt = SystemClock.elapsedRealtime(); fade() }
         }
         Settings.save(prefs)
         cardStart.fill(0L)
+        Sfx.select()
     }
 
     fun onKey(k: Int): Boolean {
         val g = current
         val ok = k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER
         val total = games.size + 1
+        if (intro) { if (ok) { finishIntro(); return true }; return false }
         if (g == null) {
             if (inSettings) {
                 when (k) {
-                    KeyEvent.KEYCODE_DPAD_LEFT -> { setSel = (setSel + 4) % 5; return true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { setSel = (setSel + 1) % 5; return true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { setSel = (setSel + 5) % 6; return true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { setSel = (setSel + 1) % 6; return true }
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { settingsAction(setSel); return true }
                 }
                 return false
@@ -164,8 +185,8 @@ class GameView(ctx: Context) : View(ctx) {
             return when (k) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> { selected = (selected + total - 1) % total; true }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> { selected = (selected + 1) % total; true }
-                KeyEvent.KEYCODE_DPAD_UP -> { if (selected >= 6) selected -= 6; true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { if (selected + 6 < total) selected += 6; true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (selected >= 7) selected -= 7; true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (selected + 7 < total) selected += 7; true }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (selected < games.size) startGame(selected) else openSettings(); true }
                 else -> false
             }
@@ -178,6 +199,7 @@ class GameView(ctx: Context) : View(ctx) {
             }
             return false
         }
+        if (g.phase < 2 && g.onKey(k)) return true
         if (g.phase == 2 && ok) { startGame(games.indexOf(g)); return true }
         if (g.phase < 2 && ok) { togglePause(); return true }
         return false
@@ -242,6 +264,19 @@ class GameView(ctx: Context) : View(ctx) {
         return fired
     }
 
+    private fun drawStar(c: Canvas, cx: Float, cy: Float, r: Float, filled: Boolean) {
+        path.reset()
+        for (k in 0 until 10) {
+            val rad = if (k % 2 == 0) r else r * 0.45f
+            val a = -1.5708f + k * 0.62832f
+            val x = cx + cos(a) * rad; val y = cy + sin(a) * rad
+            if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        if (filled) { fill.shader = null; fill.color = Theme.sun; c.drawPath(path, fill) }
+        else { border.color = withAlpha(Color.WHITE, 80); border.strokeWidth = 3f; c.drawPath(path, border) }
+    }
+
     private fun ensureBg(w: Float, h: Float, top: Int, bot: Int) {
         val key = (top * 31 + bot) * 31 + w.toInt() * 7 + h.toInt()
         if (key == bgKey && bgBmp != null) return
@@ -274,7 +309,7 @@ class GameView(ctx: Context) : View(ctx) {
         if (p.n > 24) {
             path.reset()
             path.moveTo(p.x(11, w), p.y(11, h)); path.lineTo(p.x(12, w), p.y(12, h)); path.lineTo(p.x(24, w), p.y(24, h)); path.lineTo(p.x(23, w), p.y(23, h)); path.close()
-            fill.color = withAlpha(col, 70); c.drawPath(path, fill)
+            fill.shader = null; fill.color = withAlpha(col, 70); c.drawPath(path, fill)
         }
         for (pass in 0 until 2) {
             if (pass == 0 && Settings.lite) continue
@@ -319,9 +354,52 @@ class GameView(ctx: Context) : View(ctx) {
         val players = tracker.players(realNow)
         val g = current
         drawBackground(c, w, h, g, realNow)
-        if (g == null) { if (inSettings) drawSettings(c, w, h, realNow, players) else drawMenu(c, w, h, realNow, players) }
+        if (intro) drawIntro(c, w, h, realNow, players)
+        else if (g == null) { if (inSettings) drawSettings(c, w, h, realNow, players) else drawMenu(c, w, h, realNow, players) }
         else drawGame(c, g, w, h, realNow, dt, players)
+        val fa = 1f - (realNow - fadeStart) / 350f
+        if (fa > 0f) { fill.shader = null; fill.color = withAlpha(Theme.ink, (255 * fa).toInt()); c.drawRect(0f, 0f, w, h, fill) }
         postInvalidateOnAnimation()
+    }
+
+    // ---------- welcome / camera positioning ----------
+    private fun fullyVisible(p: Player): Boolean {
+        if (p.n < 29) return false
+        for (i in intArrayOf(0, 11, 12, 23, 24, 27, 28)) {
+            if (p.rawX(i) < 0.03f || p.rawX(i) > 0.97f || p.rawY(i) < 0.02f || p.rawY(i) > 0.98f) return false
+        }
+        return true
+    }
+
+    private fun drawIntro(c: Canvas, w: Float, h: Float, now: Long, players: List<Player>) {
+        ctext(c, "Welcome to Pose Play!", w / 2, h * 0.12f, h * 0.075f)
+        ctext(c, "Three quick tips for the best experience", w / 2, h * 0.17f, h * 0.03f, Theme.muted)
+        val heads = arrayOf("1  Camera at chest height", "2  Stand 2-3 metres back", "3  Raise a hand to point")
+        val bodies = arrayOf("Put the phone or webcam about chest high, facing you.", "Your whole body should fit inside the frame.", "A raised hand works like a mouse on every menu.")
+        val cols = intArrayOf(Theme.sky, Theme.mint, Theme.sun)
+        for (i in 0 until 3) {
+            val r = RectF(w * 0.06f + i * w * 0.3133f, h * 0.22f, w * 0.06f + i * w * 0.3133f + w * 0.2933f, h * 0.42f)
+            fill.shader = LinearGradient(r.left, r.top, r.left, r.bottom, darken(cols[i], 0.55f), Color.rgb(16, 22, 40), Shader.TileMode.CLAMP)
+            c.drawRoundRect(r, 28f, 28f, fill); fill.shader = null
+            border.color = withAlpha(cols[i], 190); border.strokeWidth = 3f; c.drawRoundRect(r, 28f, 28f, border)
+            fitText(c, heads[i], r.centerX(), r.top + r.height() * 0.32f, h * 0.036f, r.width() - 30f, Color.WHITE)
+            center.textSize = h * 0.026f; center.color = Theme.muted
+            drawWrapped(c, bodies[i], r.centerX(), r.top + r.height() * 0.58f, r.width() - 40f, center)
+        }
+        val box = RectF(w * 0.4f, h * 0.48f, w * 0.6f, h * 0.95f)
+        val fit = players.any { fullyVisible(it) }
+        if (fit) { if (fitSince == 0L) fitSince = now } else fitSince = 0L
+        border.color = if (fit) Theme.mint else withAlpha(Color.WHITE, 140); border.strokeWidth = 6f
+        c.drawRoundRect(box, 40f, 40f, border)
+        for (p in players) drawSkeleton(c, p, w, h)
+        val msg = when {
+            players.isEmpty() -> "Step into view"
+            !fit -> "Move back a little - show your whole body"
+            else -> "Perfect - hold still!"
+        }
+        ctext(c, msg, w / 2, h * 0.455f, h * 0.036f, if (fit) Theme.mint else Theme.sun)
+        ltext(c, "Press OK to skip", w * 0.04f, h * 0.96f, h * 0.024f, Theme.muted)
+        if (fit && now - fitSince > 2000L) finishIntro()
     }
 
     // ---------- menu ----------
@@ -331,29 +409,38 @@ class GameView(ctx: Context) : View(ctx) {
         for (k in 0 until 8) {
             val a = k * 0.7854f
             ringP.strokeWidth = s * 0.22f
-            c.drawLine(cx + kotlin.math.cos(a) * s * 0.62f, cy + kotlin.math.sin(a) * s * 0.62f, cx + kotlin.math.cos(a) * s * 0.9f, cy + kotlin.math.sin(a) * s * 0.9f, ringP)
+            c.drawLine(cx + cos(a) * s * 0.62f, cy + sin(a) * s * 0.62f, cx + cos(a) * s * 0.9f, cy + sin(a) * s * 0.9f, ringP)
         }
     }
 
     private fun drawMenu(c: Canvas, w: Float, h: Float, now: Long, players: List<Player>) {
         if (titleShader == null || titleShaderW != w) {
-            titleShader = LinearGradient(w * 0.04f, 0f, w * 0.42f, 0f, Color.rgb(80, 220, 255), Color.rgb(255, 90, 200), Shader.TileMode.CLAMP); titleShaderW = w
+            titleShader = LinearGradient(w * 0.07f, 0f, w * 0.42f, 0f, Theme.sky, Theme.coral, Shader.TileMode.CLAMP); titleShaderW = w
         }
-        title.shader = titleShader; title.textSize = h * 0.1f
-        c.drawText("POSE PLAY", w * 0.04f, h * 0.125f, title)
+        // logo mark + wordmark
+        fill.shader = LinearGradient(w * 0.04f, h * 0.04f, w * 0.04f + h * 0.1f, h * 0.14f, Theme.coral, Theme.grape, Shader.TileMode.CLAMP)
+        c.drawRoundRect(RectF(w * 0.04f, h * 0.035f, w * 0.04f + h * 0.1f, h * 0.135f), h * 0.025f, h * 0.025f, fill); fill.shader = null
+        bone.color = Color.WHITE; bone.strokeWidth = h * 0.009f
+        val lx = w * 0.04f + h * 0.05f; val ly = h * 0.085f
+        c.drawCircle(lx, ly - h * 0.028f, h * 0.012f, dot.also { it.color = Color.WHITE })
+        c.drawLine(lx, ly - h * 0.012f, lx, ly + h * 0.02f, bone)
+        c.drawLine(lx, ly - h * 0.006f, lx - h * 0.025f, ly - h * 0.03f, bone); c.drawLine(lx, ly - h * 0.006f, lx + h * 0.025f, ly - h * 0.03f, bone)
+        c.drawLine(lx, ly + h * 0.02f, lx - h * 0.014f, ly + h * 0.045f, bone); c.drawLine(lx, ly + h * 0.02f, lx + h * 0.014f, ly + h * 0.045f, bone)
+        title.shader = titleShader; title.textSize = h * 0.085f
+        c.drawText("POSE PLAY", w * 0.04f + h * 0.12f, h * 0.1f, title)
         title.shader = null
-        ltext(c, "by RAZ Corp  -  We Build to Play", w * 0.042f, h * 0.175f, h * 0.028f, Color.rgb(160, 175, 205))
-        rtext(c, "Raise a hand to point - hold over a game to start", w * 0.96f, h * 0.12f, h * 0.03f, Color.rgb(210, 220, 240))
+        ltext(c, "Move. Play. Together.", w * 0.04f + h * 0.125f, h * 0.14f, h * 0.026f, Theme.muted)
+        rtext(c, "Raise a hand to point - hold it over a game to start", w * 0.96f, h * 0.085f, h * 0.028f, Theme.cream)
         for (p in players) {
             val bx = w * 0.96f - 30f - (3 - p.slot) * 70f
-            fill.color = PLAYER_COLORS[p.slot]; c.drawCircle(bx, h * 0.165f, 24f, fill)
-            ctext(c, PLAYER_NAMES[p.slot], bx, h * 0.165f + 9f, h * 0.026f, Color.rgb(12, 16, 28))
+            fill.color = PLAYER_COLORS[p.slot]; c.drawCircle(bx, h * 0.135f, 24f, fill)
+            ctext(c, PLAYER_NAMES[p.slot], bx, h * 0.135f + 9f, h * 0.026f, Color.rgb(12, 16, 28))
         }
 
         val total = games.size + 1
-        val cols = 6
+        val cols = 7
         val margin = w * 0.04f; val gap = w * 0.012f
-        val cw = (w - 2 * margin - gap * (cols - 1)) / cols; val ch = h * 0.215f
+        val cw = (w - 2 * margin - gap * (cols - 1)) / cols; val ch = h * 0.225f
         val top = h * 0.2f; val rowGap = h * 0.02f
         val rects = (0 until total).map { i ->
             val r = i / cols; val cc = i % cols
@@ -365,39 +452,47 @@ class GameView(ctx: Context) : View(ctx) {
             val r = rects[i]; val sel = i == selected
             val g = if (i < games.size) games[i] else null
             val col = g?.color ?: Color.rgb(110, 125, 150)
+            cardScale[i] += ((if (sel) 1.07f else 1f) - cardScale[i]) * 0.22f
             c.save()
-            if (sel) c.scale(1.06f, 1.06f, r.centerX(), r.centerY())
+            c.scale(cardScale[i], cardScale[i], r.centerX(), r.centerY())
             if (!Settings.lite) {
                 fill.shader = null
-                fill.color = withAlpha(col, if (sel) (70 + 70 * pulse).toInt() else 24)
-                c.drawRoundRect(RectF(r.left - 10f, r.top - 10f, r.right + 10f, r.bottom + 10f), 34f, 34f, fill)
+                fill.color = withAlpha(col, if (sel) (70 + 70 * pulse).toInt() else 22)
+                c.drawRoundRect(RectF(r.left - 10f, r.top - 10f, r.right + 10f, r.bottom + 10f), 36f, 36f, fill)
             }
-            fill.shader = LinearGradient(r.left, r.top, r.left, r.bottom, darken(col, 0.5f), Color.rgb(16, 22, 36), Shader.TileMode.CLAMP)
-            c.drawRoundRect(r, 26f, 26f, fill)
+            fill.shader = LinearGradient(r.left, r.top, r.left, r.bottom, darken(col, 0.45f), Theme.ink, Shader.TileMode.CLAMP)
+            c.drawRoundRect(r, 28f, 28f, fill)
             fill.shader = null
+            fill.color = withAlpha(Color.WHITE, 22); c.drawRoundRect(RectF(r.left + 6f, r.top + 6f, r.right - 6f, r.top + ch * 0.42f), 24f, 24f, fill)
             border.strokeWidth = if (sel) 7f else 2f
             border.color = if (sel) Color.WHITE else withAlpha(col, 170)
-            c.drawRoundRect(r, 26f, 26f, border)
-            if (g != null) g.drawIcon(c, r.centerX(), r.top + ch * 0.36f, ch * 0.2f) else gearIcon(c, r.centerX(), r.top + ch * 0.36f, ch * 0.2f)
-            fitText(c, g?.title ?: "Settings", r.centerX(), r.top + ch * 0.76f, h * 0.03f, cw - 20f)
+            c.drawRoundRect(r, 28f, 28f, border)
+            val cat = g?.category ?: "Setup"
+            center.textSize = h * 0.016f
+            val chipW = center.measureText(cat) + 22f
+            val chip = RectF(r.left + 12f, r.top + 12f, r.left + 12f + chipW, r.top + 12f + h * 0.028f)
+            fill.color = withAlpha(lighten(col, 0.35f), 230); c.drawRoundRect(chip, chip.height() / 2, chip.height() / 2, fill)
+            ctext(c, cat, chip.centerX(), chip.centerY() + h * 0.006f, h * 0.016f, Theme.ink)
+            if (g != null) g.drawIcon(c, r.centerX(), r.top + ch * 0.45f, ch * 0.18f) else gearIcon(c, r.centerX(), r.top + ch * 0.45f, ch * 0.17f)
+            fitText(c, g?.title ?: "Settings", r.centerX(), r.top + ch * 0.77f, h * 0.03f, cw - 18f)
             if (g != null) {
-                val best = prefs.getInt("best_${g.key}", 0)
-                if (best > 0) ctext(c, "BEST ${g.fmtBest(best)}", r.centerX(), r.top + ch * 0.93f, h * 0.02f, Color.rgb(255, 215, 90))
+                val st = prefs.getInt("stars_${g.key}", 0)
+                for (k in 0 until 3) drawStar(c, r.centerX() + (k - 1) * cw * 0.2f, r.top + ch * 0.91f, ch * 0.055f, k < st)
             }
             c.restore()
         }
 
         // info panel for the highlighted item
-        val panel = RectF(w * 0.04f, h * 0.69f, w * 0.96f, h * 0.84f)
+        val panel = RectF(w * 0.04f, h * 0.7f, w * 0.96f, h * 0.84f)
         fill.color = withAlpha(Color.rgb(6, 10, 24), 150); c.drawRoundRect(panel, 26f, 26f, fill)
         val sg = if (selected < games.size) games[selected] else null
         ltext(c, sg?.title ?: "Settings", panel.left + 30f, panel.top + h * 0.055f, h * 0.045f, Color.WHITE)
-        left.textSize = h * 0.028f; left.color = Color.rgb(190, 200, 220)
-        drawWrapped(c, sg?.desc ?: "Lite graphics, sound, TV camera mode and debug info.", panel.left + 30f, panel.top + h * 0.095f, panel.width() * 0.62f, left)
+        left.textSize = h * 0.027f; left.color = Theme.muted
+        drawWrapped(c, sg?.desc ?: "Lite graphics, sound, TV camera mode, updates and debug info.", panel.left + 30f, panel.top + h * 0.093f, panel.width() * 0.62f, left)
         if (sg != null) {
-            rtext(c, sg.tag, panel.right - 30f, panel.top + h * 0.055f, h * 0.03f, Color.rgb(150, 200, 255))
+            rtext(c, sg.tag, panel.right - 30f, panel.top + h * 0.055f, h * 0.028f, Theme.sky)
             val best = prefs.getInt("best_${sg.key}", 0)
-            if (best > 0) rtext(c, "Best: ${sg.fmtBest(best)}", panel.right - 30f, panel.top + h * 0.1f, h * 0.034f, Color.rgb(255, 215, 90))
+            if (best > 0) rtext(c, "Best: ${sg.fmtBest(best)}", panel.right - 30f, panel.top + h * 0.1f, h * 0.032f, Theme.sun)
         }
 
         val curs = cursorsFor(players, w, h)
@@ -411,6 +506,7 @@ class GameView(ctx: Context) : View(ctx) {
         val shown = if (Settings.debug) lines else listOfNotNull(lines.getOrNull(0), lines.getOrNull(2))
         var ty = h * 0.895f
         for (l in shown) { ltext(c, l, w * 0.04f, ty, h * 0.022f, Color.rgb(140, 155, 185)); ty += h * 0.028f }
+        if (updateBanner.isNotEmpty()) rtext(c, "$updateBanner  -  Settings > Updates", w * 0.96f, h * 0.925f, h * 0.026f, Theme.sun)
         thumb?.let {
             if (now - thumbAt < 1500L) {
                 val tr = RectF(w - 260f, h - 200f, w - 20f, h - 20f)
@@ -421,11 +517,12 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun drawSettings(c: Canvas, w: Float, h: Float, now: Long, players: List<Player>) {
         ctext(c, "SETTINGS", w / 2, h * 0.16f, h * 0.09f)
-        val labels = listOf("Lite graphics", "Sound", "TV camera", "Debug info", "Back")
-        val values = listOf(if (Settings.lite) "ON" else "OFF", if (Settings.sound) "ON" else "OFF", cameraLabel, if (Settings.debug) "ON" else "OFF", "")
-        val hints = listOf("Faster on slow TVs", "Beeps and effects", "Camera2 or UVC", "Show technical info", "")
-        val cols = intArrayOf(Color.rgb(90, 140, 230), Color.rgb(230, 150, 60), Color.rgb(70, 190, 130), Color.rgb(170, 100, 220), Color.rgb(110, 120, 150))
-        val cw = w * 0.17f; val gap = w * 0.015f; val x0 = (w - (5 * cw + 4 * gap)) / 2
+        if (versionLabel.isNotEmpty()) ctext(c, versionLabel, w / 2, h * 0.215f, h * 0.03f, Theme.muted)
+        val labels = listOf("Lite graphics", "Sound", "TV camera", "Updates", "Debug info", "Back")
+        val values = listOf(if (Settings.lite) "ON" else "OFF", if (Settings.sound) "ON" else "OFF", cameraLabel, updateLabel, if (Settings.debug) "ON" else "OFF", "")
+        val hints = listOf("Faster on slow TVs", "Effects and instruments", "Camera2 or UVC", "From GitHub", "Technical info", "")
+        val cols = intArrayOf(Theme.sky, Color.rgb(230, 150, 60), Theme.mint, Theme.coral, Theme.grape, Color.rgb(110, 120, 150))
+        val cw = w * 0.14f; val gap = w * 0.012f; val x0 = (w - (6 * cw + 5 * gap)) / 2
         val show = labels.indices.map { RectF(x0 + it * (cw + gap), h * 0.34f, x0 + it * (cw + gap) + cw, h * 0.6f) }
         val hit = show.map { RectF(it.left - 6f, it.top - 6f, it.right + 6f, it.bottom + 6f) }
         for ((i, r) in show.withIndex()) {
@@ -433,9 +530,9 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawRoundRect(r, 28f, 28f, fill); fill.shader = null
             border.color = if (i == setSel) Color.WHITE else withAlpha(cols[i], 160); border.strokeWidth = if (i == setSel) 8f else 2f
             c.drawRoundRect(r, 28f, 28f, border)
-            fitText(c, labels[i], r.centerX(), r.top + r.height() * 0.3f, h * 0.036f, cw - 24f)
-            if (values[i].isNotEmpty()) ctext(c, values[i], r.centerX(), r.top + r.height() * 0.62f, h * 0.06f, if (values[i] == "OFF") Color.rgb(200, 120, 120) else Color.rgb(140, 240, 160))
-            if (hints[i].isNotEmpty()) fitText(c, hints[i], r.centerX(), r.top + r.height() * 0.86f, h * 0.022f, cw - 24f, Color.rgb(190, 200, 220))
+            fitText(c, labels[i], r.centerX(), r.top + r.height() * 0.3f, h * 0.034f, cw - 24f)
+            if (values[i].isNotEmpty()) fitText(c, values[i], r.centerX(), r.top + r.height() * 0.62f, h * 0.052f, cw - 24f, if (values[i] == "OFF") Color.rgb(200, 120, 120) else Color.rgb(140, 240, 160))
+            if (hints[i].isNotEmpty()) fitText(c, hints[i], r.centerX(), r.top + r.height() * 0.86f, h * 0.021f, cw - 24f, Theme.muted)
         }
         val curs = cursorsFor(players, w, h)
         val sel = if (SystemClock.elapsedRealtime() - menuAt > 800L) dwellSelect(c, now, show, hit, curs.map { it.pt }) else -1
@@ -497,8 +594,10 @@ class GameView(ctx: Context) : View(ctx) {
         }
         if (g.phase == 1) {
             val t = now - g.phaseStart
-            if (t < 700L) ctext(c, "GO!", w / 2, h * 0.5f, h * 0.22f * (1f + 0.4f * (1f - t / 700f)), Color.rgb(255, 235, 120), (255 * (1f - t / 700f)).toInt())
-            else if (t < 3000L && g.roundMs >= 0L && g.key != "quiz" && g.key != "pose" && g.key != "puzzle" && g.key != "memory")
+            if (t < 700L) {
+                if (!goPlayed) { goPlayed = true; Sfx.go() }
+                ctext(c, "GO!", w / 2, h * 0.5f, h * 0.22f * (1f + 0.4f * (1f - t / 700f)), Color.rgb(255, 235, 120), (255 * (1f - t / 700f)).toInt())
+            } else if (t < 3000L && g.key != "quiz" && g.key != "pose" && g.key != "memory" && g.key != "music")
                 ctext(c, g.hint, w / 2, h * 0.22f, h * 0.05f, Color.WHITE, (255 * (1f - (t - 2200L).coerceIn(0L, 800L) / 800f)).toInt())
         }
 
@@ -508,11 +607,11 @@ class GameView(ctx: Context) : View(ctx) {
             val f = (el % 1000L) / 1000f
             if (num != lastCount) { lastCount = num; Sfx.tick() }
             ctext(c, g.title, w / 2, h * 0.2f, h * 0.07f, lighten(g.color, 0.4f))
-            ctext(c, g.hint, w / 2, h * 0.27f, h * 0.04f, Color.rgb(210, 220, 240))
+            ctext(c, g.hint, w / 2, h * 0.27f, h * 0.04f, Theme.cream)
             ctext(c, num.coerceAtLeast(1).toString(), w / 2, h * 0.62f, h * 0.34f * (1.5f - 0.5f * min(1f, f * 4f)), Color.WHITE, (255 * (1f - 0.6f * f)).toInt())
         }
 
-        val canPause = g.phase == 1 && !paused && now - g.phaseStart > 1500L
+        val canPause = g.phase == 1 && !paused && now - g.phaseStart > 1500L && g.key != "music"
         if (g.phase < 2 && !paused) {
             if (drawPauseButton(c, w, h, realNow, if (canPause) allHands(players, w, h) else emptyList())) togglePause()
         }
@@ -523,14 +622,19 @@ class GameView(ctx: Context) : View(ctx) {
 
     private fun drawResults(c: Canvas, g: Game, w: Float, h: Float, now: Long, players: List<Player>) {
         val ranked = (0 until 4).filter { g.joined[it] }.sortedByDescending { g.scores[it] }
+        val bestV = g.bestValue()
+        val starsGot = g.starsFor(bestV)
         if (!savedResult) {
             savedResult = true
-            val best = g.bestValue()
             val key = "best_${g.key}"
-            newBest = best > prefs.getInt(key, 0)
-            if (newBest) prefs.edit().putInt(key, best).apply()
+            newBest = bestV > prefs.getInt(key, 0)
+            val ed = prefs.edit()
+            if (newBest) ed.putInt(key, bestV)
+            if (starsGot > prefs.getInt("stars_${g.key}", 0)) ed.putInt("stars_${g.key}", starsGot)
+            ed.apply()
         }
-        if (!confettiDone) { confettiDone = true; if (ranked.isNotEmpty() && g.scores[ranked[0]] > 0) Fx.confetti(w, h) }
+        if (!confettiDone) { confettiDone = true; if (ranked.isNotEmpty() && bestV > 0) Fx.confetti(w, h) }
+        val sinceEnd = GameClock.now() - g.phaseStart
         fill.color = withAlpha(Color.rgb(4, 6, 14), 215); c.drawRect(0f, 0f, w, h, fill)
         val head = g.resultHeadline(ranked) ?: when {
             ranked.isEmpty() -> "No players"
@@ -539,12 +643,21 @@ class GameView(ctx: Context) : View(ctx) {
             else -> "Game over"
         }
         val hc = if (g.resultHeadline(ranked) == null && ranked.size >= 2 && g.scores[ranked[0]] != g.scores[ranked[1]]) PLAYER_COLORS[ranked[0]] else Color.WHITE
-        ctext(c, head, w / 2, h * 0.16f, h * 0.1f * (1f + 0.04f * sin(now / 250f)), hc)
-        if (newBest) ctext(c, "NEW BEST!", w / 2, h * 0.23f, h * 0.045f, Color.rgb(255, 215, 90))
+        ctext(c, head, w / 2, h * 0.15f, h * 0.1f * (1f + 0.04f * sin(now / 250f)), hc)
+        for (k in 0 until 3) {
+            val pop = ((sinceEnd - 300L - k * 350L) / 250f).coerceIn(0f, 1f)
+            if (pop > 0f) drawStar(c, w / 2 + (k - 1) * h * 0.11f, h * 0.25f, h * 0.05f * (0.6f + 0.4f * pop), k < starsGot)
+            else drawStar(c, w / 2 + (k - 1) * h * 0.11f, h * 0.25f, h * 0.05f, false)
+        }
+        if (newBest) ctext(c, "NEW BEST!", w / 2, h * 0.33f, h * 0.04f, Theme.sun)
+        else if (starsGot < 3) {
+            val next = g.starAt[starsGot]
+            ctext(c, "Next star at $next", w / 2, h * 0.33f, h * 0.028f, Theme.muted)
+        }
         val medals = intArrayOf(Color.rgb(255, 205, 60), Color.rgb(200, 205, 215), Color.rgb(205, 130, 70), Color.rgb(100, 110, 130))
-        val rowH = h * 0.07f
+        val rowH = h * 0.062f
         for ((k, s) in ranked.withIndex()) {
-            val y0 = h * 0.28f + k * (rowH + h * 0.015f)
+            val y0 = h * 0.37f + k * (rowH + h * 0.012f)
             val r = RectF(w * 0.3f, y0, w * 0.7f, y0 + rowH)
             fill.color = withAlpha(PLAYER_COLORS[s], 55); c.drawRoundRect(r, rowH / 2, rowH / 2, fill)
             border.color = PLAYER_COLORS[s]; border.strokeWidth = if (k == 0) 6f else 3f; c.drawRoundRect(r, rowH / 2, rowH / 2, border)
@@ -553,7 +666,7 @@ class GameView(ctx: Context) : View(ctx) {
             ltext(c, PLAYER_NAMES[s], r.left + rowH * 1.1f, r.centerY() + rowH * 0.17f, rowH * 0.5f, PLAYER_COLORS[s])
             rtext(c, g.status(s), r.right - rowH * 0.5f, r.centerY() + rowH * 0.17f, rowH * 0.5f)
         }
-        val show = listOf(RectF(w * 0.18f, h * 0.7f, w * 0.48f, h * 0.84f), RectF(w * 0.52f, h * 0.7f, w * 0.82f, h * 0.84f))
+        val show = listOf(RectF(w * 0.18f, h * 0.74f, w * 0.48f, h * 0.87f), RectF(w * 0.52f, h * 0.74f, w * 0.82f, h * 0.87f))
         val hit = show.map { RectF(it.left - 6f, it.top - 6f, it.right + 6f, it.bottom + 6f) }
         val labels = listOf("Play again", "Main menu")
         for ((i, r) in show.withIndex()) {
@@ -562,14 +675,12 @@ class GameView(ctx: Context) : View(ctx) {
             ctext(c, labels[i], r.centerX(), r.centerY() + h * 0.018f, h * 0.05f)
         }
         val curs = cursorsFor(players, w, h)
-        val sel = if (now - pausedOrEnd(g) > 2000L) dwellSelect(c, now, show, hit, curs.map { it.pt }) else -1
+        val sel = if (sinceEnd > 2000L) dwellSelect(c, now, show, hit, curs.map { it.pt }) else -1
         Fx.draw(c, h)
         drawCursors(c, curs, h)
-        ctext(c, "Raise a hand and point at a button", w / 2, h * 0.92f, h * 0.026f, Color.rgb(150, 165, 195))
+        ctext(c, "Raise a hand and point at a button", w / 2, h * 0.93f, h * 0.026f, Theme.muted)
         if (sel == 0) startGame(games.indexOf(g)) else if (sel == 1) backToMenu()
     }
-
-    private fun pausedOrEnd(g: Game): Long = SystemClock.elapsedRealtime() - (GameClock.now() - g.phaseStart)
 
     private fun drawPause(c: Canvas, w: Float, h: Float, now: Long, players: List<Player>) {
         fill.color = withAlpha(Color.rgb(4, 6, 14), 205); c.drawRect(0f, 0f, w, h, fill)
@@ -587,7 +698,7 @@ class GameView(ctx: Context) : View(ctx) {
             c.drawRoundRect(r, 30f, 30f, border)
             ctext(c, labels[i], r.centerX(), r.centerY() + h * 0.017f, h * 0.055f)
         }
-        ctext(c, "Raise a hand and point at a button  -  or use the remote", w / 2, h * 0.8f, h * 0.03f, Color.rgb(160, 175, 205))
+        ctext(c, "Raise a hand and point at a button  -  or use the remote", w / 2, h * 0.8f, h * 0.03f, Theme.muted)
         val curs = cursorsFor(players, w, h)
         val sel = if (now - pausedRealAt > 800L) dwellSelect(c, now, show, hit, curs.map { it.pt }) else -1
         if (hoverIdx >= 0) pauseSel = hoverIdx

@@ -23,7 +23,7 @@ private val HANDS = intArrayOf(15, 16, 19, 20)
 private val quizDeck = ArrayList<Int>()
 private fun fillP() = Paint(Paint.ANTI_ALIAS_FLAG)
 private fun lineP() = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
-private fun textP() = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+private fun textP() = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.heading }
 
 private fun smoothCursor(old: PointF?, target: PointF?): PointF? {
     if (target == null) return null
@@ -40,6 +40,8 @@ private fun drawCursorDot(c: Canvas, p: Paint, pt: PointF, col: Int, h: Float) {
 // ======================= 7. Memory Match =======================
 class MemoryGame : Game("memory", "Memory Match", "Flip two cards to find pairs. Take turns!") {
     override val hint = "Raise a hand - hover a card to flip it"
+    override val category = "Brain"
+    override val starAt = intArrayOf(3, 5, 8)
     override val color = Color.rgb(235, 110, 70)
     override val bgTop = Color.rgb(40, 16, 24)
     override val bgBottom = Color.rgb(120, 40, 60)
@@ -181,6 +183,8 @@ class MemoryGame : Game("memory", "Memory Match", "Flip two cards to find pairs.
 // ======================= 8. Whack-a-Mole =======================
 class MoleGame : Game("mole", "Whack-a-Mole", "Whack the moles with your hands. Careful with the bomb moles!") {
     override val hint = "Whack the moles!"
+    override val category = "Arcade"
+    override val starAt = intArrayOf(10, 20, 35)
     override val color = Color.rgb(160, 105, 60)
     override val bgTop = Color.rgb(22, 52, 26)
     override val bgBottom = Color.rgb(52, 112, 52)
@@ -268,6 +272,8 @@ class MoleGame : Game("mole", "Whack-a-Mole", "Whack the moles with your hands. 
 // ======================= 9. Fruit Catch (basket on your head) =======================
 class CatchGame : Game("catch", "Fruit Catch", "A basket rides on your head. Move to catch fruit, dodge bombs!") {
     override val hint = "Move to catch the fruit"
+    override val category = "Arcade"
+    override val starAt = intArrayOf(15, 30, 50)
     override val color = Color.rgb(235, 90, 125)
     override val bgTop = Color.rgb(40, 14, 52)
     override val bgBottom = Color.rgb(122, 42, 92)
@@ -367,6 +373,8 @@ class CatchGame : Game("catch", "Fruit Catch", "A basket rides on your head. Mov
 // ======================= 10. Quiz Zones =======================
 class QuizGame : Game("quiz", "Quiz Zones", "Stand in the zone with the right answer. 130+ questions!") {
     override val hint = "Stand in the right zone"
+    override val category = "Brain"
+    override val starAt = intArrayOf(4, 7, 9)
     override val tag = "1-4 players - 130+ questions"
     override val color = Color.rgb(60, 150, 230)
     override val bgTop = Color.rgb(8, 22, 56)
@@ -590,6 +598,8 @@ class QuizGame : Game("quiz", "Quiz Zones", "Stand in the zone with the right an
 // ======================= 11. Pose Match =======================
 class PoseGame : Game("pose", "Pose Match", "Copy the pose shown on screen before the time runs out!") {
     override val hint = "Copy the pose!"
+    override val category = "Fitness"
+    override val starAt = intArrayOf(8, 14, 20)
     override val color = Color.rgb(240, 160, 40)
     override val bgTop = Color.rgb(48, 26, 6)
     override val bgBottom = Color.rgb(132, 72, 20)
@@ -718,6 +728,8 @@ class PoseGame : Game("pose", "Pose Match", "Copy the pose shown on screen befor
 // ======================= Balloon Keep-Up (team game) =======================
 class BalloonGame : Game("balloon", "Balloon Keep-Up", "Keep the balloons in the air with your hands and head. Work as a team!") {
     override val hint = "Keep the balloon in the air!"
+    override val category = "Team"
+    override val starAt = intArrayOf(15, 40, 80)
     override val tag = "1-4 players - teamwork"
     override val color = Color.rgb(250, 90, 140)
     override val bgTop = Color.rgb(36, 96, 170)
@@ -838,6 +850,8 @@ class BalloonGame : Game("balloon", "Balloon Keep-Up", "Keep the balloons in the
 // ======================= Buddy Workout (guided exercise, inspired by the "lazy friends" video) =======================
 class WorkoutGame : Game("workout", "Buddy Workout", "A guided workout: warm up, punch, knock, throw, point and shake!") {
     override val hint = "Follow the prompts!"
+    override val category = "Fitness"
+    override val starAt = intArrayOf(25, 50, 80)
     override val tag = "1-4 players - full workout"
     override val color = Color.rgb(70, 160, 250)
     override val bgTop = Color.rgb(24, 56, 150)
@@ -1031,5 +1045,239 @@ class WorkoutGame : Game("workout", "Buddy Workout", "A guided workout: warm up,
         blob(c, cx + s * 0.25f, cy, s * 0.7f, Color.rgb(245, 245, 255), 0f)
         paint.color = Color.rgb(255, 190, 150); c.drawCircle(cx - s * 0.7f, cy + s * 0.1f, s * 0.3f, paint)
         line.color = Color.rgb(30, 40, 90); line.strokeWidth = s * 0.06f; c.drawCircle(cx - s * 0.7f, cy + s * 0.1f, s * 0.3f, line)
+    }
+}
+
+// ======================= Music Studio: bongo, tabla, strings, xylophone and a play-a-song mode =======================
+class MusicGame : Game("music", "Music Studio", "Play bongo, tabla, strings and a xylophone with your hands. Or follow the lights to play a song!") {
+    override val hint = "Play with your hands!"
+    override val category = "Music"
+    override val tag = "1-4 players - free jam"
+    override val starAt = intArrayOf(20, 60, 120)
+    override val color = Color.rgb(255, 150, 60)
+    override val bgTop = Color.rgb(38, 14, 44)
+    override val bgBottom = Color.rgb(150, 62, 74)
+    override val roundMs = 0L
+    override val countdownMs = 800L
+
+    private val tabNames = arrayOf("Bongo", "Tabla", "Strings", "Xylophone", "Play a song")
+    private val songNames = arrayOf("Twinkle Twinkle", "Ode to Joy", "Jingle Bells", "Row Your Boat")
+    private val songs = arrayOf(
+        intArrayOf(0, 0, 4, 4, 5, 5, 4, 3, 3, 2, 2, 1, 1, 0, 4, 4, 3, 3, 2, 2, 1, 4, 4, 3, 3, 2, 2, 1, 0, 0, 4, 4, 5, 5, 4, 3, 3, 2, 2, 1, 1, 0),
+        intArrayOf(2, 2, 3, 4, 4, 3, 2, 1, 0, 0, 1, 2, 2, 1, 1, 2, 2, 3, 4, 4, 3, 2, 1, 0, 0, 1, 2, 1, 0, 0),
+        intArrayOf(2, 2, 2, 2, 2, 2, 2, 4, 0, 1, 2),
+        intArrayOf(0, 0, 0, 1, 2, 2, 1, 2, 3, 4, 7, 7, 7, 4, 4, 4, 2, 2, 2, 0, 0, 0, 4, 3, 2, 1, 0))
+    private var inst = 0
+    private var songIdx = 0
+    private var noteIdx = 0
+    private val tabHold = LongArray(5)
+    private val prev = Array(4) { FloatArray(HANDS.size * 2) { -1f } }
+    private val lastTs = LongArray(4)
+    private val lastHit = LongArray(16)
+    private val pulse = LongArray(16)
+    private val amp = FloatArray(8)
+    private val ampAt = LongArray(8)
+    private val paint = fillP()
+    private val line = lineP()
+    private val txt = textP().apply { setShadowLayer(6f, 2f, 2f, Color.BLACK) }
+    private val path = Path()
+
+    override fun onReset(now: Long) {
+        Sfx.loadInstruments()
+        inst = 0; songIdx = 0; noteIdx = 0; tabHold.fill(0L); lastTs.fill(0L); for (a in prev) a.fill(-1f); lastHit.fill(0L); pulse.fill(0L); amp.fill(0f)
+    }
+
+    override fun onKey(k: Int): Boolean {
+        if (k == android.view.KeyEvent.KEYCODE_DPAD_LEFT) { inst = (inst + 4) % 5; noteIdx = 0; Sfx.select(); return true }
+        if (k == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) { inst = (inst + 1) % 5; noteIdx = 0; Sfx.select(); return true }
+        return false
+    }
+
+    private fun tabRect(i: Int, w: Float, h: Float): RectF {
+        val tw = w * 0.12f; val gap = w * 0.0075f; val x = w * 0.19f + i * (tw + gap)
+        return RectF(x, h * 0.04f, x + tw, h * 0.04f + h * 0.075f)
+    }
+    private fun bongo(d: Int, w: Float, h: Float): FloatArray = if (d == 0) floatArrayOf(w * 0.33f, h * 0.56f, h * 0.21f) else floatArrayOf(w * 0.65f, h * 0.55f, h * 0.165f)
+    private fun tabla(d: Int, w: Float, h: Float): FloatArray = if (d == 0) floatArrayOf(w * 0.31f, h * 0.58f, h * 0.22f) else floatArrayOf(w * 0.66f, h * 0.55f, h * 0.19f)
+    private fun strX(i: Int, w: Float) = w * (0.2f + 0.6f * i / 7f)
+    private fun barRect(i: Int, w: Float, h: Float): RectF {
+        val cx = w * (0.14f + 0.72f * i / 7f); val bh = h * (0.46f - 0.022f * i); val bw = w * 0.085f
+        return RectF(cx - bw / 2, h * 0.57f - bh / 2, cx + bw / 2, h * 0.57f + bh / 2)
+    }
+    private val sTop get() = 0.27f
+    private val sBot get() = 0.84f
+
+    private fun played(slot: Int, now: Long, idx: Int, x: Float, y: Float, col: Int, h: Float) {
+        scores[slot]++; lastHit[idx] = now; pulse[idx] = now
+        Fx.burst(x, y, col, 6, 0.3f, h * 0.006f)
+    }
+
+    override fun update(now: Long, dt: Long, players: List<Player>, w: Float, h: Float) {
+        val hands = ArrayList<PointF>()
+        for (p in players) for (i in HANDS) if (i < p.n) hands.add(PointF(p.x(i, w), p.y(i, h)))
+        for (i in 0 until 5) {
+            val inside = hands.any { tabRect(i, w, h).contains(it.x, it.y) }
+            if (inside && i != inst) {
+                if (tabHold[i] == 0L) tabHold[i] = now
+                else if (now - tabHold[i] >= 900L) { inst = i; noteIdx = 0; Sfx.select(); tabHold.fill(0L) }
+            } else tabHold[i] = 0L
+        }
+
+        for (p in players) {
+            val s = p.slot
+            if (p.ts == lastTs[s]) continue
+            val prevTs = lastTs[s]; lastTs[s] = p.ts
+            val frameDt = p.ts - prevTs
+            val pv = prev[s]
+            for ((k, i) in HANDS.withIndex()) {
+                if (i >= p.n) continue
+                val hx = p.x(i, w); val hy = p.y(i, h)
+                val px = pv[k * 2]; val py = pv[k * 2 + 1]
+                pv[k * 2] = hx; pv[k * 2 + 1] = hy
+                if (prevTs == 0L || px < 0f || frameDt <= 0L) continue
+                val speed = hypot(hx - px, hy - py) / frameDt
+                val vol = (0.35f + speed / (h * 0.002f)).coerceIn(0.35f, 1f)
+                when (inst) {
+                    0 -> for (d in 0 until 2) {
+                        val g = bongo(d, w, h)
+                        if (speed > h * 0.0004f && hypot(hx - g[0], hy - g[1]) < g[2] && now - lastHit[d] > 120L) {
+                            Sfx.playInst(if (d == 0) 1 else 0, vol); played(s, now, d, hx, hy, PLAYER_COLORS[s], h)
+                        }
+                    }
+                    1 -> for (d in 0 until 2) {
+                        val g = tabla(d, w, h)
+                        val dist = hypot(hx - g[0], hy - g[1])
+                        if (speed > h * 0.0004f && dist < g[2]) {
+                            if (d == 0 && now - lastHit[0] > 120L) { Sfx.playInst(4, vol); played(s, now, 0, hx, hy, PLAYER_COLORS[s], h) }
+                            if (d == 1) {
+                                val centre = dist < g[2] * 0.42f
+                                val idx = if (centre) 1 else 2
+                                if (now - lastHit[idx] > 120L) { Sfx.playInst(if (centre) 2 else 3, vol); played(s, now, idx, hx, hy, PLAYER_COLORS[s], h) }
+                            }
+                        }
+                    }
+                    2 -> for (n in 0 until 8) {
+                        val sx = strX(n, w)
+                        if ((px - sx) * (hx - sx) < 0f && speed > h * 0.0002f && now - lastHit[n] > 80L) {
+                            val t = (sx - px) / (hx - px)
+                            val cy = py + t * (hy - py)
+                            if (cy > h * sTop && cy < h * sBot) {
+                                Sfx.playInst(5 + n, vol); amp[n] = vol; ampAt[n] = now; played(s, now, n, sx, cy, PLAYER_COLORS[s], h)
+                            }
+                        }
+                    }
+                    else -> for (b in 0 until 8) {
+                        val r = barRect(b, w, h)
+                        if (speed > h * 0.0004f && r.contains(hx, hy) && now - lastHit[b] > 120L) {
+                            Sfx.playInst(13 + b, vol); played(s, now, b, hx, hy, PLAYER_COLORS[s], h)
+                            if (inst == 4) {
+                                val song = songs[songIdx]
+                                if (b == song[noteIdx]) {
+                                    scores[s]++; noteIdx++
+                                    Fx.text(r.centerX(), r.top - h * 0.03f, "+1", PLAYER_COLORS[s])
+                                    if (noteIdx >= song.size) {
+                                        Sfx.over(); Fx.confetti(w, h, 60)
+                                        Fx.text(w / 2f, h * 0.3f, "Song complete!", Color.rgb(255, 235, 120), true)
+                                        songIdx = (songIdx + 1) % songs.size; noteIdx = 0
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun drum(c: Canvas, g: FloatArray, idx: Int, now: Long, skin: Int, wood: Int) {
+        val cx = g[0]; val cy = g[1]; val r = g[2]
+        val pu = max(0f, 1f - (now - pulse[idx]) / 180f)
+        paint.color = withAlpha(Color.BLACK, 70); c.drawOval(RectF(cx - r * 1.1f, cy + r * 0.95f, cx + r * 1.1f, cy + r * 1.2f), paint)
+        paint.color = wood; c.drawOval(RectF(cx - r * 1.14f, cy - r * 1.14f + r * 0.1f, cx + r * 1.14f, cy + r * 1.14f + r * 0.1f), paint)
+        paint.color = Color.rgb(190, 195, 205); c.drawCircle(cx, cy, r * 1.07f * (1f + 0.02f * pu), paint)
+        paint.color = skin; c.drawCircle(cx, cy, r * (1f + 0.04f * pu), paint)
+        paint.color = withAlpha(Color.WHITE, 60); c.drawCircle(cx - r * 0.25f, cy - r * 0.3f, r * 0.45f, paint)
+        if (pu > 0f) { line.color = withAlpha(Color.WHITE, (200 * pu).toInt()); line.strokeWidth = 8f; c.drawCircle(cx, cy, r * (1f + 0.35f * (1f - pu)), line) }
+    }
+
+    private fun barColor(i: Int): Int = Color.HSVToColor(floatArrayOf(i * 42f, 0.72f, 0.96f))
+
+    private fun bars(c: Canvas, w: Float, h: Float, now: Long, target: Int) {
+        line.color = Color.rgb(120, 76, 40); line.strokeWidth = h * 0.02f
+        c.drawLine(w * 0.09f, h * 0.4f, w * 0.91f, h * 0.4f, line); c.drawLine(w * 0.09f, h * 0.74f, w * 0.91f, h * 0.74f, line)
+        for (b in 0 until 8) {
+            val r = barRect(b, w, h)
+            val pu = max(0f, 1f - (now - pulse[b]) / 180f)
+            r.offset(0f, h * 0.012f * pu)
+            paint.color = barColor(b); c.drawRoundRect(r, 18f, 18f, paint)
+            paint.color = withAlpha(Color.WHITE, 90); c.drawRoundRect(RectF(r.left + 8f, r.top + 8f, r.left + r.width() * 0.35f, r.bottom - 8f), 10f, 10f, paint)
+            paint.color = withAlpha(Color.BLACK, 70); c.drawCircle(r.centerX(), r.top + 22f, 7f, paint); c.drawCircle(r.centerX(), r.bottom - 22f, 7f, paint)
+            if (b == target) {
+                val g = 0.5f + 0.5f * sin(now / 150f)
+                line.color = withAlpha(Color.WHITE, (150 + 100 * g).toInt()); line.strokeWidth = 10f; c.drawRoundRect(r, 18f, 18f, line)
+                val ay = r.top - h * 0.035f - g * h * 0.015f
+                path.reset(); path.moveTo(r.centerX(), ay + h * 0.03f); path.lineTo(r.centerX() - h * 0.025f, ay); path.lineTo(r.centerX() + h * 0.025f, ay); path.close()
+                paint.color = Color.rgb(255, 235, 120); c.drawPath(path, paint)
+            }
+        }
+    }
+
+    override fun draw(c: Canvas, w: Float, h: Float, players: List<Player>) {
+        val now = GameClock.now()
+        // tabs
+        for (i in 0 until 5) {
+            val r = tabRect(i, w, h); val sel = i == inst
+            paint.color = if (sel) Color.rgb(255, 190, 80) else withAlpha(Color.BLACK, 110); c.drawRoundRect(r, r.height() / 2, r.height() / 2, paint)
+            drawCenterText(c, txt, tabNames[i], r.centerX(), r.centerY() + h * 0.012f, h * 0.026f, if (sel) Color.rgb(40, 20, 20) else Color.WHITE)
+            if (tabHold[i] != 0L) { paint.color = Color.WHITE; c.drawRoundRect(RectF(r.left + 14f, r.bottom - 8f, r.left + 14f + (r.width() - 28f) * ((now - tabHold[i]) / 900f).coerceIn(0f, 1f), r.bottom - 2f), 3f, 3f, paint) }
+        }
+        when (inst) {
+            0 -> { drum(c, bongo(0, w, h), 0, now, Color.rgb(245, 225, 190), Color.rgb(150, 90, 45)); drum(c, bongo(1, w, h), 1, now, Color.rgb(250, 232, 200), Color.rgb(170, 105, 55)) }
+            1 -> {
+                val b = tabla(0, w, h); val d = tabla(1, w, h)
+                drum(c, b, 0, now, Color.rgb(236, 232, 222), Color.rgb(165, 170, 180))
+                paint.color = Color.rgb(25, 25, 30); c.drawCircle(b[0] - b[2] * 0.12f, b[1] + b[2] * 0.05f, b[2] * 0.36f, paint)
+                drum(c, d, 2, now, Color.rgb(222, 190, 140), Color.rgb(150, 85, 40))
+                paint.color = Color.rgb(205, 165, 110); c.drawCircle(d[0], d[1], d[2] * 0.62f, paint)
+                paint.color = Color.rgb(25, 25, 30); c.drawCircle(d[0], d[1], d[2] * 0.42f, paint)
+                if (now - pulse[1] < 160L) { paint.color = withAlpha(Color.WHITE, 90); c.drawCircle(d[0], d[1], d[2] * 0.42f, paint) }
+            }
+            2 -> {
+                val bd = RectF(w * 0.13f, h * 0.2f, w * 0.87f, h * 0.88f)
+                paint.color = Color.rgb(78, 46, 30); c.drawRoundRect(bd, 36f, 36f, paint)
+                paint.color = Color.rgb(104, 64, 40); c.drawRoundRect(RectF(bd.left + 10f, bd.top + 10f, bd.right - 10f, bd.bottom - 10f), 30f, 30f, paint)
+                line.color = withAlpha(Color.rgb(210, 190, 140), 120); line.strokeWidth = 4f
+                for (f in 1..3) c.drawLine(bd.left + 20f, h * (0.27f + 0.14f * f), bd.right - 20f, h * (0.27f + 0.14f * f), line)
+                for (n in 0 until 8) {
+                    val x = strX(n, w)
+                    val age = (now - ampAt[n]).toFloat()
+                    val a = amp[n] * max(0f, 1f - age / 900f)
+                    path.reset()
+                    for (kk in 0..24) {
+                        val y = h * sTop + kk * (h * (sBot - sTop) / 24f)
+                        val off = a * sin(kk * 3.1416f / 24f) * sin(age / 14f) * h * 0.02f
+                        if (kk == 0) path.moveTo(x + off, y) else path.lineTo(x + off, y)
+                    }
+                    line.color = if (a > 0.02f) lighten(barColor(n), 0.35f) else Color.rgb(230, 215, 170); line.strokeWidth = 5f + 5f * (1f - n / 8f) + a * 4f
+                    c.drawPath(path, line)
+                }
+            }
+            3 -> bars(c, w, h, now, -1)
+            else -> {
+                bars(c, w, h, now, songs[songIdx][noteIdx])
+                drawCenterText(c, txt, songNames[songIdx], w / 2, h * 0.19f, h * 0.05f, Color.WHITE)
+                val song = songs[songIdx]
+                drawCenterText(c, txt, "Hit the glowing bar  -  ${noteIdx} / ${song.size}", w / 2, h * 0.245f, h * 0.028f, withAlpha(Color.WHITE, 210))
+            }
+        }
+    }
+
+    override fun drawIcon(c: Canvas, cx: Float, cy: Float, s: Float) {
+        for (b in 0 until 5) {
+            val bh = s * (1.5f - 0.18f * b); val x = cx - s * 0.9f + b * s * 0.4f
+            paint.color = barColor(b); c.drawRoundRect(RectF(x, cy - bh / 2, x + s * 0.32f, cy + bh / 2), s * 0.08f, s * 0.08f, paint)
+        }
+        paint.color = Color.rgb(250, 232, 200); c.drawCircle(cx + s * 0.9f, cy + s * 0.35f, s * 0.38f, paint)
+        line.color = Color.rgb(150, 90, 45); line.strokeWidth = s * 0.08f; c.drawCircle(cx + s * 0.9f, cy + s * 0.35f, s * 0.38f, line)
     }
 }

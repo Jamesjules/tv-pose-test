@@ -5,6 +5,10 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import java.io.BufferedInputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.io.OutputStream
 import java.io.DataInputStream
 import java.io.InputStream
 import java.net.Inet4Address
@@ -19,6 +23,7 @@ class TvServer(
     private val ctx: Context,
     private val onPose: (List<FloatArray>) -> Unit,
     private val onCommand: (Int) -> Unit,
+    private val onUpdateFile: (File) -> Unit,
     private val onStatus: (String) -> Unit
 ) {
     companion object {
@@ -53,7 +58,7 @@ class TvServer(
             val ss = ServerSocket(PORT); tcp = ss
             while (running) {
                 val s = ss.accept(); s.tcpNoDelay = true
-                thread(isDaemon = true) { serve("Wi-Fi", s.getInputStream()); try { s.close() } catch (_: Exception) {} }
+                thread(isDaemon = true) { serve("Wi-Fi", s.getInputStream(), s.getOutputStream()); try { s.close() } catch (_: Exception) {} }
             }
         } catch (e: Exception) { if (running) onStatus("Wi-Fi server error: ${e.message}") }
     }
@@ -65,7 +70,7 @@ class TvServer(
             val ss = ad.listenUsingRfcommWithServiceRecord("RazPose", BT_UUID); btServer = ss
             while (running) {
                 val s = ss.accept()
-                thread(isDaemon = true) { serve("Bluetooth", s.inputStream); try { s.close() } catch (_: Exception) {} }
+                thread(isDaemon = true) { serve("Bluetooth", s.inputStream, s.outputStream); try { s.close() } catch (_: Exception) {} }
             }
         } catch (e: Exception) { if (running) onStatus("Bluetooth server error: ${e.message}") }
     }
@@ -85,8 +90,9 @@ class TvServer(
         } catch (_: Exception) {}
     }
 
-    private fun serve(name: String, ins: InputStream) {
+    private fun serve(name: String, ins: InputStream, outs: OutputStream) {
         onStatus("Phone connected via $name")
+        try { val o = DataOutputStream(outs); o.writeByte(0x56); o.writeInt(Updater.installedCode(ctx)); o.flush() } catch (_: Exception) {}
         try {
             val d = DataInputStream(BufferedInputStream(ins))
             while (running) {
@@ -106,6 +112,22 @@ class TvServer(
                     onPose(list)
                 } else if (magic == 0x43) {     // command from phone (1 = pause/resume)
                     onCommand(d.readUnsignedByte())
+                } else if (magic == 0x55) {     // update file pushed by the phone
+                    val ver = d.readInt(); val size = d.readLong()
+                    val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
+                    val f = File(dir, "pushed-$ver.apk")
+                    var left = size; var got = 0L; var lastPct = -1
+                    f.outputStream().use { fo ->
+                        val buf = ByteArray(32 * 1024)
+                        while (left > 0) {
+                            val n = d.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n < 0) throw EOFException()
+                            fo.write(buf, 0, n); left -= n; got += n
+                            val pct = (got * 100 / size).toInt()
+                            if (pct != lastPct && pct % 5 == 0) { lastPct = pct; onStatus("Receiving update from phone... $pct%") }
+                        }
+                    }
+                    onUpdateFile(f)
                 } else break
             }
         } catch (_: Exception) {}

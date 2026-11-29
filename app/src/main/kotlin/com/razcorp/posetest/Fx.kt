@@ -22,7 +22,7 @@ object Fx {
     private var shakeLeft = 0f
     private var shakeAmp = 0f
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; setShadowLayer(6f, 2f, 2f, Color.BLACK) }
+    private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.heading; setShadowLayer(6f, 2f, 2f, Color.BLACK) }
 
     fun clear() { ps.clear(); ts.clear(); shakeLeft = 0f }
 

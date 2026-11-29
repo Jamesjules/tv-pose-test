@@ -11,6 +11,8 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Bundle
 import android.os.Handler
@@ -27,7 +29,9 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
     private val isTv by lazy {
@@ -47,6 +51,11 @@ class MainActivity : Activity() {
     @Volatile private var camStatus = ""
     @Volatile private var netStatus = ""
     @Volatile private var remoteTs = 0L
+    @Volatile private var upState = "idle"      // idle, checking, uptodate, available, downloading, installing, error, done
+    @Volatile private var upText = "Check now"
+    @Volatile private var banner = ""
+    @Volatile private var pushText = ""
+    private var upInfo: Updater.Info? = null
     private var crashInfo = ""
     private val ui = Handler(Looper.getMainLooper())
     private var lastCam = 0
@@ -59,6 +68,8 @@ class MainActivity : Activity() {
 
     private fun remoteActive() = SystemClock.elapsedRealtime() - remoteTs < 1500
     private fun hasCam() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun toast(s: String) = runOnUiThread { Toast.makeText(this, s, Toast.LENGTH_LONG).show() }
 
     private fun installCrashLogger() {
         val old = Thread.getDefaultUncaughtExceptionHandler()
@@ -73,11 +84,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        Theme.load(this); Sfx.init(this); Settings.load(prefs)
         installCrashLogger()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         requestedOrientation = if (isTv) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         prefs.getString("crash", null)?.let { crashInfo = "Last crash: $it"; prefs.edit().remove("crash").apply() }
-        if (isTv) { game = GameView(this); game?.onToggleCamera = { useUvc = !useUvc; startSource() }; setContentView(game) } else buildPhoneUi()
+        if (isTv) {
+            val gv = GameView(this)
+            gv.onToggleCamera = { useUvc = !useUvc; startSource() }
+            gv.onUpdate = { updateAction() }
+            game = gv
+            setContentView(gv)
+        } else buildPhoneUi()
         if (!hasCam()) requestPermissions(arrayOf(Manifest.permission.CAMERA), 1) else begin()
     }
 
@@ -98,22 +116,32 @@ class MainActivity : Activity() {
         val root = FrameLayout(this)
         overlay = OverlayView(this); root.addView(overlay)
         overlay!!.setOnClickListener { touched() }
-        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0x99000000.toInt()) }
+        overlay!!.setOnLongClickListener { Settings.debug = !Settings.debug; Settings.save(prefs); true }
+        val bar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(0x66000000) }
         fun btn(t: String, f: () -> Unit) {
-            val bt = Button(this); bt.text = t; bt.textSize = 12f; bt.isAllCaps = false
+            val bt = Button(this); bt.text = t; bt.textSize = 13f; bt.isAllCaps = false
+            val bg = GradientDrawable(); bg.cornerRadius = 200f; bg.setColor(Color.argb(215, 28, 34, 84)); bg.setStroke(2, Color.argb(120, 255, 255, 255))
+            bt.background = bg; bt.setTextColor(Color.WHITE); bt.typeface = Theme.heading
             bt.setOnClickListener { touched(); f() }
-            bar.addView(bt, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val lp = LinearLayout.LayoutParams(0, dp(46), 1f); lp.setMargins(dp(4), dp(8), dp(4), dp(8))
+            bar.addView(bt, lp)
         }
-        btn("Wi-Fi") { connectWifiAuto() }
-        btn("TV IP") { askIp() }
-        btn("Bluetooth") { pickBt() }
+        btn("Connect") { showConnect() }
         btn("Flip") { flipCamera() }
-        btn("Pause") { link?.sendCmd(1) }
         btn("Rotate") { cycleRotation() }
+        btn("Pause TV") { link?.sendCmd(1) }
+        btn("Update") { showUpdateDialog() }
         root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         barView = bar
         lastTouch = SystemClock.elapsedRealtime()
         setContentView(root)
+    }
+
+    private fun showConnect() {
+        AlertDialog.Builder(this).setTitle("Connect to your TV")
+            .setItems(arrayOf("Find the TV automatically (Wi-Fi)", "Enter the TV's IP address", "Bluetooth")) { _, i ->
+                when (i) { 0 -> connectWifiAuto(); 1 -> askIp(); else -> pickBt() }
+            }.show()
     }
 
     private fun flipCamera() {
@@ -129,7 +157,7 @@ class MainActivity : Activity() {
             2 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             else -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
-        Toast.makeText(this, arrayOf("Auto rotate", "Landscape (best for several players)", "Portrait (best for squats)")[rotMode], Toast.LENGTH_SHORT).show()
+        toast(arrayOf("Auto rotate", "Landscape (best for several players)", "Portrait (best for one player)")[rotMode])
     }
 
     private fun connectWifiAuto() {
@@ -154,28 +182,118 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Pick your TV").setItems(names) { _, i -> link?.connectBt(devs[i]) }.show()
     }
 
+    // ---------- updates ----------
+    private fun checkUpdate(silent: Boolean, onDone: ((Updater.Info?) -> Unit)? = null) {
+        if (upState == "checking" || upState == "downloading") return
+        upState = "checking"; upText = "Checking..."
+        thread {
+            var found: Updater.Info? = null
+            try {
+                val inf = Updater.fetchLatest()
+                prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply()
+                if (inf != null && inf.code > Updater.installedCode(this)) {
+                    found = inf; upInfo = inf; upState = "available"; upText = "Install v${inf.name}"; banner = "Update v${inf.name} available"
+                } else { upState = "uptodate"; upText = "Up to date"; banner = "" }
+            } catch (e: Exception) { upState = "error"; upText = if (silent) "Check now" else "No connection" }
+            ui.post { onDone?.invoke(found); if (!silent && !isTv && found == null && upState != "uptodate") toast(upText) }
+        }
+    }
+
+    /** TV card / phone dialog: first press checks, next press downloads and installs. */
+    private fun updateAction() {
+        if (upState == "available") downloadAndInstall(false) else checkUpdate(false)
+    }
+
+    private fun downloadAndInstall(thenPush: Boolean) {
+        val inf = upInfo ?: return
+        if (!thenPush && !Updater.canInstall(this)) {
+            Updater.openInstallSettings(this); upText = "Allow installs, then retry"
+            toast("Allow 'Install unknown apps' for Pose Play, then try again"); return
+        }
+        if (thenPush && (link?.tvVersion ?: 0) == 0) { toast("Connect to the TV first"); return }
+        upState = "downloading"; upText = "Downloading 0%"
+        thread {
+            try {
+                val f = Updater.download(this, inf) { p -> upText = "Downloading $p%" }
+                if (thenPush) { upState = "available"; upText = "Install v${inf.name}"; pushFile(f, inf.code) }
+                else { upState = "installing"; upText = "Installing..."; Updater.install(this, f) }
+            } catch (e: Exception) { upState = "error"; upText = "Download failed" }
+        }
+    }
+
+    private fun pushFile(f: File, code: Int) {
+        val l = link
+        if (l == null || l.tvVersion == 0) { toast("Connect to the TV first"); return }
+        thread {
+            pushText = "Sending update to TV 0%"
+            val ok = l.sendFile(f, code) { p -> pushText = "Sending update to TV $p%" }
+            pushText = if (ok) "Update sent - confirm on the TV" else "Could not send the update"
+            ui.postDelayed({ pushText = "" }, 8000)
+        }
+    }
+
+    private fun pushOwnApk() = pushFile(File(applicationInfo.sourceDir), Updater.installedCode(this))
+
+    private fun showUpdateDialog() {
+        val tv = link?.tvVersion ?: 0
+        val title = "This phone: build ${Updater.installedCode(this)}    TV: ${if (tv > 0) "build $tv" else "not connected"}"
+        val items = arrayOf("Update this phone from GitHub", "Send this phone's app to the TV", "Download the latest from GitHub and send it to the TV")
+        AlertDialog.Builder(this).setTitle(title).setItems(items) { _, i ->
+            when (i) {
+                0 -> checkUpdate(false) { inf -> if (inf != null) downloadAndInstall(false) else toast("This phone is up to date") }
+                1 -> pushOwnApk()
+                else -> checkUpdate(false) { inf -> if (inf != null) downloadAndInstall(true) else toast("No newer version on GitHub - try option 2") }
+            }
+        }.show()
+    }
+
+    /** TV: the phone pushed an APK over the link. */
+    private fun onPushedApk(f: File) {
+        ui.post {
+            if (Updater.canInstall(this)) {
+                upText = "Installing update from phone..."
+                thread { try { Updater.install(this, f) } catch (e: Exception) { Updater.lastResult = "Install failed: ${e.message}" } }
+            } else {
+                Updater.openInstallSettings(this)
+                toast("Allow 'Install unknown apps' for Pose Play, then send the update again")
+            }
+        }
+    }
+
     // ---------- shared ----------
     private fun begin() {
         if (started) return
         started = true
         pose = PoseRunner(this, if (isTv) 2 else 4, ::onLocalPose) { camStatus = it }
         if (isTv) {
-            server = TvServer(this, ::onRemotePose, ::onRemoteCmd) { netStatus = it }.also { it.start() }
+            server = TvServer(this, ::onRemotePose, ::onRemoteCmd, ::onPushedApk) { netStatus = it }.also { it.start() }
         } else {
             link = PhoneLink { netStatus = it }.also { it.start() }
-            netStatus = "Not connected - tap Wi-Fi, TV IP or Bluetooth"
+            netStatus = "Not connected - tap Connect"
             prefs.getString("ip", null)?.takeIf { it.count { c -> c == '.' } == 3 }?.let { link?.connectWifi(it) }
         }
         startSource()
+        if (System.currentTimeMillis() - prefs.getLong("last_update_check", 0L) > 6L * 3600L * 1000L) checkUpdate(true)
         ui.post(object : Runnable {
             override fun run() {
                 val now = SystemClock.elapsedRealtime()
                 val c = camFrames.get(); val p = pose?.poseFrames?.get() ?: 0
                 val camFps = c - lastCam; val poseFps = p - lastPose; lastCam = c; lastPose = p
-                val input = if (isTv) (if (remoteActive()) "Input: phone" else "Input: TV camera (${if (useUvc) "UVC" else "Camera2"})")
-                            else "PHONE camera -> TV"
+                Updater.lastResult?.let { upText = it; upState = if (it.startsWith("Updated")) "done" else "error"; Updater.lastResult = null; toast(it) }
+                val input = if (isTv) (if (remoteActive()) "Input: phone" else "Input: TV camera (${if (useUvc) "UVC" else "Camera2"})") else "PHONE camera -> TV"
                 val txt = "$input\nCam $camFps fps | Pose $poseFps fps | ${pose?.latencyMs?.toInt() ?: 0} ms | ${pose?.delegateName}\n$netStatus\n$camStatus $crashInfo"
-                overlay?.info = txt; game?.info = txt; game?.cameraLabel = if (useUvc) "UVC" else "Camera2"
+                game?.info = txt; game?.cameraLabel = if (useUvc) "UVC" else "Camera2"
+                game?.updateLabel = upText; game?.updateBanner = banner
+                game?.versionLabel = "Pose Play v${Updater.installedName(this@MainActivity)}   (build ${Updater.installedCode(this@MainActivity)})"
+                overlay?.info = txt
+                val st: Pair<String, Int> = when {
+                    pushText.isNotEmpty() -> Pair(pushText, Theme.sky)
+                    upState == "downloading" -> Pair(upText, Theme.sky)
+                    netStatus.startsWith("Connected") -> Pair("Connected to TV", Theme.mint)
+                    netStatus.startsWith("Connecting") || netStatus.startsWith("Searching") -> Pair("Connecting...", Theme.sun)
+                    else -> Pair("Not connected - tap Connect", Theme.coral)
+                }
+                overlay?.status = st.first; overlay?.statusColor = st.second
                 overlay?.postInvalidate()
                 if (!isTv) {
                     val hide = netStatus.startsWith("Connected") && now - lastTouch > 6000
@@ -186,9 +304,21 @@ class MainActivity : Activity() {
         })
     }
 
+    private fun bodyFits(p: FloatArray): Boolean {
+        if (p.size < 58) return false
+        for (i in intArrayOf(0, 11, 12, 23, 24, 27, 28)) {
+            val x = p[i * 2]; val y = p[i * 2 + 1]
+            if (x < 0.03f || x > 0.97f || y < 0.02f || y > 0.98f) return false
+        }
+        return true
+    }
+
     private fun onLocalPose(pts: List<FloatArray>) {
         if (isTv) { if (!remoteActive()) game?.setFrame(pts) }
-        else { overlay?.setPoses(pts); link?.send(pts) }
+        else {
+            overlay?.setPoses(pts); link?.send(pts)
+            overlay?.hint = if (pts.isEmpty()) "Step into view" else if (!bodyFits(pts[0])) "Step back - show your whole body" else ""
+        }
     }
 
     private fun onRemoteCmd(cmd: Int) {

@@ -22,6 +22,8 @@ private fun iconLine() = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Styl
 // ======================= 1. Bubble Pop =======================
 class BubbleGame : Game("bubble", "Bubble Pop", "Pop bubbles with your hands. Gold ones are worth 5!") {
     override val hint = "Pop the bubbles"
+    override val category = "Arcade"
+    override val starAt = intArrayOf(15, 30, 50)
     override val color = Color.rgb(0, 170, 230)
     override val bgTop = Color.rgb(5, 28, 66)
     override val bgBottom = Color.rgb(0, 112, 150)
@@ -30,7 +32,7 @@ class BubbleGame : Game("bubble", "Bubble Pop", "Pop bubbles with your hands. Go
     private var lastSpawn = 0L
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 4f }
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.heading }
     private val ip = iconFill()
 
     override fun onReset(now: Long) { bubbles.clear(); lastSpawn = 0L }
@@ -97,6 +99,8 @@ class BubbleGame : Game("bubble", "Bubble Pop", "Pop bubbles with your hands. Go
 // ======================= 2. Fruit Slice =======================
 class FruitGame : Game("fruit", "Fruit Slice", "Swipe fast through flying fruit. Bombs cost 5 points!") {
     override val hint = "Slice fruit, avoid bombs"
+    override val category = "Arcade"
+    override val starAt = intArrayOf(15, 30, 50)
     override val color = Color.rgb(255, 140, 0)
     override val bgTop = Color.rgb(46, 22, 14)
     override val bgBottom = Color.rgb(120, 52, 22)
@@ -236,6 +240,8 @@ class FruitGame : Game("fruit", "Fruit Slice", "Swipe fast through flying fruit.
 // ======================= 3. Meteor Dodge =======================
 class DodgeGame : Game("dodge", "Meteor Dodge", "Dodge falling meteors. 3 lives. Last one standing wins!") {
     override val hint = "Dodge the meteors"
+    override val category = "Action"
+    override val starAt = intArrayOf(20, 40, 60)
     override val color = Color.rgb(170, 70, 200)
     override val bgTop = Color.rgb(8, 6, 28)
     override val bgBottom = Color.rgb(58, 18, 70)
@@ -353,6 +359,8 @@ class FitnessGame(private val jacks: Boolean) : Game(
     if (jacks) "Most jumping jacks in 60 seconds" else "Most squats in 60 seconds. Show your knees!"
 ) {
     override val hint = if (jacks) "Do jumping jacks" else "Do squats - show your knees"
+    override val category = "Fitness"
+    override val starAt = intArrayOf(10, 20, 35)
     override val color = if (jacks) Color.rgb(230, 80, 150) else Color.rgb(60, 190, 110)
     override val bgTop = if (jacks) Color.rgb(40, 8, 40) else Color.rgb(6, 36, 30)
     override val bgBottom = if (jacks) Color.rgb(110, 24, 80) else Color.rgb(16, 96, 70)
@@ -360,7 +368,7 @@ class FitnessGame(private val jacks: Boolean) : Game(
     private val base = FloatArray(4)
     private val warn = BooleanArray(4)
     private val popAt = LongArray(4)
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Theme.heading }
     private val fillP = Paint(Paint.ANTI_ALIAS_FLAG)
     private val strokeP = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 6f; color = Color.WHITE }
     private val il = iconLine()

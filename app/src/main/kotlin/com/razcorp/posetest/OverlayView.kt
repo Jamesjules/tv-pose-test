@@ -4,21 +4,35 @@ import android.content.Context
 import android.graphics.*
 import android.view.View
 
+/** Phone screen: mirrored camera preview, skeletons, a connection status pill and a framing hint. */
 class OverlayView(ctx: Context) : View(ctx) {
     @Volatile private var frame: Bitmap? = null
     @Volatile private var poses: List<FloatArray> = emptyList()
     @Volatile var info: String = ""
+    @Volatile var status: String = ""
+    @Volatile var statusColor: Int = Color.GRAY
+    @Volatile var hint: String = ""
 
     private val line = Paint().apply { strokeWidth = 6f; isAntiAlias = true }
     private val dot = Paint().apply { color = Color.WHITE; isAntiAlias = true }
-    private val text = Paint().apply { color = Color.WHITE; textSize = 28f; isAntiAlias = true; setShadowLayer(4f, 2f, 2f, Color.BLACK) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 30f; typeface = Theme.heading }
+    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 26f; setShadowLayer(4f, 2f, 2f, Color.BLACK) }
     private val bones = intArrayOf(11,12, 11,13, 13,15, 12,14, 14,16, 11,23, 12,24, 23,24, 23,25, 25,27, 24,26, 26,28)
 
     fun setFrame(b: Bitmap) { frame = b; postInvalidate() }
     fun setPoses(p: List<FloatArray>) { poses = p; postInvalidate() }
 
+    private fun pill(c: Canvas, t: String, col: Int, x: Float, y: Float) {
+        val tw = text.measureText(t)
+        val r = RectF(x, y, x + tw + 78f, y + 58f)
+        fill.color = Color.argb(170, 10, 14, 34); c.drawRoundRect(r, 29f, 29f, fill)
+        fill.color = col; c.drawCircle(r.left + 29f, r.centerY(), 10f, fill)
+        c.drawText(t, r.left + 52f, r.centerY() + 10f, text)
+    }
+
     override fun onDraw(c: Canvas) {
-        c.drawColor(Color.BLACK)
+        c.drawColor(Theme.ink)
         c.save()
         c.scale(-1f, 1f, width / 2f, height / 2f)   // mirror: you move right, the image moves right
         val b = frame
@@ -42,7 +56,11 @@ class OverlayView(ctx: Context) : View(ctx) {
             for (i in 0 until p.size / 2) c.drawCircle(x(i), y(i), 6f, dot)
         }
         c.restore()
-        var ty = 50f
-        for (l in info.split('\n')) { c.drawText(l, 30f, ty, text); ty += 36f }
+        if (status.isNotEmpty()) pill(c, status, statusColor, 24f, 24f)
+        if (hint.isNotEmpty()) pill(c, hint, Theme.sun, 24f, 98f)
+        if (Settings.debug) {
+            var ty = 200f
+            for (l in info.split('\n')) { c.drawText(l, 30f, ty, small); ty += 34f }
+        }
     }
 }

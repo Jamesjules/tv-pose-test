@@ -4,6 +4,10 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.os.SystemClock
 import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.File
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -21,6 +25,8 @@ class PhoneLink(private val onStatus: (String) -> Unit) {
     @Volatile private var out: OutputStream? = null
     @Volatile private var closer: Closeable? = null
     @Volatile private var running = false
+    @Volatile var tvVersion = 0
+    @Volatile private var transferring = false
 
     fun start() {
         running = true
@@ -39,14 +45,14 @@ class PhoneLink(private val onStatus: (String) -> Unit) {
             is Target.Wifi -> {
                 onStatus("Connecting Wi-Fi to ${t.host}...")
                 val s = Socket(); s.connect(InetSocketAddress(t.host, t.port), 4000); s.tcpNoDelay = true
-                closer = s; out = s.getOutputStream()
+                closer = s; out = s.getOutputStream(); startReader(s.getInputStream())
                 onStatus("Connected via Wi-Fi to ${t.host}")
             }
             is Target.Bt -> {
                 onStatus("Connecting Bluetooth...")
                 BluetoothAdapter.getDefaultAdapter()?.cancelDiscovery()
                 val s = t.dev.createRfcommSocketToServiceRecord(TvServer.BT_UUID)
-                s.connect(); closer = s; out = s.outputStream
+                s.connect(); closer = s; out = s.outputStream; startReader(s.inputStream)
                 onStatus("Connected via Bluetooth")
             }
         }
@@ -55,12 +61,43 @@ class PhoneLink(private val onStatus: (String) -> Unit) {
     fun connectWifi(host: String, port: Int = TvServer.PORT) { drop(); target = Target.Wifi(host, port) }
     fun connectBt(dev: BluetoothDevice) { drop(); target = Target.Bt(dev) }
 
+    private fun startReader(ins: InputStream) = thread(isDaemon = true) {
+        try {
+            val d = DataInputStream(ins)
+            while (running) { val m = d.readByte().toInt(); if (m == 0x56) tvVersion = d.readInt() else break }
+        } catch (_: Exception) {}
+    }
+
     private fun drop() {
         try { closer?.close() } catch (_: Exception) {}
-        out = null; closer = null
+        out = null; closer = null; tvVersion = 0
+    }
+
+    /** Streams an APK to the TV (the TV then asks to install it). Pose frames pause while it is sending. */
+    fun sendFile(file: File, version: Int, onProgress: (Int) -> Unit): Boolean {
+        val o = out ?: return false
+        transferring = true
+        try {
+            synchronized(this) {
+                val d = DataOutputStream(o)
+                d.writeByte(0x55); d.writeInt(version); d.writeLong(file.length())
+                file.inputStream().use { ins ->
+                    val buf = ByteArray(32 * 1024); var sent = 0L; var last = -1
+                    while (true) {
+                        val n = ins.read(buf); if (n < 0) break
+                        d.write(buf, 0, n); sent += n
+                        val p = (sent * 100 / file.length()).toInt(); if (p != last) { last = p; onProgress(p) }
+                    }
+                }
+                d.flush()
+            }
+            return true
+        } catch (e: Exception) { drop(); return false }
+        finally { transferring = false }
     }
 
     fun send(poses: List<FloatArray>) {
+        if (transferring) return
         val o = out ?: return
         var size = 10
         for (p in poses) size += 1 + p.size * 2
@@ -75,6 +112,7 @@ class PhoneLink(private val onStatus: (String) -> Unit) {
     }
 
     fun sendCmd(cmd: Int) {
+        if (transferring) return
         val o = out ?: return
         try { synchronized(this) { o.write(byteArrayOf(0x43, cmd.toByte())); o.flush() } }
         catch (e: Exception) { drop(); onStatus("Link lost - reconnecting...") }

@@ -13,9 +13,21 @@ android {
         applicationId = "com.razcorp.posetest"
         minSdk = 24
         targetSdk = 28
-        versionCode = 8
-        versionName = "0.8"
+        versionCode = 9
+        versionName = "0.9"
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+    }
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    if (ksPath != null && System.getenv("KEYSTORE_PASSWORD") != null) {
+        signingConfigs {
+            create("fixed") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
+        buildTypes { getByName("debug") { signingConfig = signingConfigs.getByName("fixed") } }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
