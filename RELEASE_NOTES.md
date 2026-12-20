@@ -1,8 +1,10 @@
-## Pose Play 0.11 - modular updates
+## Pose Play - games module 12 (core 0.11)
 
-- Games are now an updatable module: new games and fixes arrive without reinstalling the app
-- Update from GitHub on the TV (Settings > Updates) or the phone (Update)
-- Phone sends newer games to the TV automatically (one-time pairing PIN)
-- Version info in Settings: core, game modules, pairing PIN, last check
-- Fixes: pause works in every game (clasp both hands overhead), exit button in the main menu
-- Music Studio: full drum kit; Play a song only answers on the glowing bar
+New games (module update, no app reinstall needed):
+- Super Keeper - block shots with hands, head or knees; co-op goal
+- Body Pong - left vs right (or vs the AI) with your hand as the paddle
+- Red Light Green Light - run in place, freeze when the guard looks
+- Tug of War - pump your arms, teams left vs right or vs the AI
+- Math Rush - pop the right answer (maths and missing letters)
+- Star Tracer - touch numbered dots to draw shapes
+- Beat Punch - rhythm boxing with the drum kit sounds
