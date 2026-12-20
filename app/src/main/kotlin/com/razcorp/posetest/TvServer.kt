@@ -15,7 +15,10 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.util.Collections
+import java.security.MessageDigest
 import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
 
 /** TV side: listens for a phone over Wi-Fi (TCP, auto-discoverable) and Bluetooth (RFCOMM). */
@@ -24,6 +27,7 @@ class TvServer(
     private val onPose: (List<FloatArray>) -> Unit,
     private val onCommand: (Int) -> Unit,
     private val onUpdateFile: (File) -> Unit,
+    private val onModuleFile: (File, Int) -> Boolean,
     private val onStatus: (String) -> Unit
 ) {
     companion object {
@@ -32,6 +36,8 @@ class TvServer(
     }
 
     @Volatile private var running = false
+    @Volatile private var fails = 0
+    @Volatile private var lockUntil = 0L
     private var tcp: ServerSocket? = null
     private var btServer: android.bluetooth.BluetoothServerSocket? = null
     private var nsd: NsdManager? = null
@@ -92,7 +98,8 @@ class TvServer(
 
     private fun serve(name: String, ins: InputStream, outs: OutputStream) {
         onStatus("Phone connected via $name")
-        try { val o = DataOutputStream(outs); o.writeByte(0x56); o.writeInt(Updater.installedCode(ctx)); o.flush() } catch (_: Exception) {}
+        val dout = DataOutputStream(outs)
+        try { dout.writeByte(0x5A); dout.writeInt(Updater.installedCode(ctx)); dout.writeInt(ModuleManager.activeVersion()); dout.writeInt(ModuleManager.CORE_API); dout.flush() } catch (_: Exception) {}
         try {
             val d = DataInputStream(BufferedInputStream(ins))
             while (running) {
@@ -128,6 +135,33 @@ class TvServer(
                         }
                     }
                     onUpdateFile(f)
+                } else if (magic == 0x59) {     // game module pushed by the phone (PIN-authenticated)
+                    val ver = d.readInt(); val api = d.readInt(); val size = d.readLong()
+                    if (size <= 0L || size > 20L * 1024L * 1024L) break
+                    val f = File(File(ctx.cacheDir, "updates").apply { mkdirs() }, "module-$ver.jar")
+                    val mac = Mac.getInstance("HmacSHA256"); mac.init(SecretKeySpec(Pairing.key(Pairing.pin(ctx)), "HmacSHA256"))
+                    var left = size; var got = 0L; var lastPct = -1
+                    f.outputStream().use { fo ->
+                        val buf = ByteArray(32 * 1024)
+                        while (left > 0) {
+                            val n = d.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+                            if (n < 0) throw EOFException()
+                            fo.write(buf, 0, n); mac.update(buf, 0, n); left -= n; got += n
+                            val pct = (got * 100 / size).toInt()
+                            if (pct != lastPct && pct % 10 == 0) { lastPct = pct; onStatus("Receiving modules from phone... $pct%") }
+                        }
+                    }
+                    val theirs = ByteArray(32); d.readFully(theirs)
+                    val now = System.currentTimeMillis()
+                    val status = when {
+                        now < lockUntil -> 3
+                        !MessageDigest.isEqual(mac.doFinal(), theirs) -> { fails++; if (fails >= 3) { lockUntil = now + 60000L; fails = 0 }; 0 }
+                        api != ModuleManager.CORE_API -> 2
+                        ver <= ModuleManager.activeVersion() -> 5
+                        else -> { fails = 0; if (onModuleFile(f, ver)) 1 else 6 }
+                    }
+                    try { dout.writeByte(0x5B); dout.writeByte(status); dout.flush() } catch (_: Exception) {}
+                    try { f.delete() } catch (_: Exception) {}
                 } else break
             }
         } catch (_: Exception) {}

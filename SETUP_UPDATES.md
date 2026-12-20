@@ -1,28 +1,40 @@
-# One-time setup for in-app updates
+# How updates work now (modules)
 
-Android only installs an update if it is signed with the SAME key as the installed app.
-GitHub builds use a throw-away key unless you give them a fixed one. Do this once:
+The app is split in two parts:
+- **Core** (the APK): camera, tracking, menus, networking. Installed once, changes rarely.
+- **Game modules** (a small .jar): all the games (everything in `app/src/main/kotlin/com/razcorp/posetest/games/`).
+  Updated without reinstalling. Android's signing rules do not apply to modules, so "signature mismatch" can not happen.
 
-## 1. Create your signing key (PowerShell, needs a JDK - e.g. Eclipse Temurin 17)
-    keytool -genkeypair -v -keystore poseplay.jks -alias poseplay -keyalg RSA -keysize 2048 -validity 10000
-Pick a password and remember it. KEEP poseplay.jks SAFE (back it up). If you lose it, users must uninstall and reinstall.
+The built-in games inside the app are always the fallback - a bad module can never break the app. If a module
+crashes, it is switched off automatically and the built-in games come back.
 
-## 2. Turn it into text and copy it
-    [Convert]::ToBase64String([IO.File]::ReadAllBytes("poseplay.jks")) | Set-Clipboard
+## One-time: install the new core
+Install this version's APK once on the TV and once on the phone (from the Actions artifact `apks-and-modules`).
+Uninstall the old app first if Android says "signature mismatch".
 
-## 3. Add 4 secrets on GitHub
-Repo > Settings > Secrets and variables > Actions > New repository secret:
-- KEYSTORE_B64      = paste (Ctrl+V)
-- KEYSTORE_PASSWORD = the password you chose
-- KEY_ALIAS         = poseplay
-- KEY_PASSWORD      = the same password (or the key password if you set a different one)
+## Publishing a game update (what you do)
+1. Change anything in the `games/` folder.
+2. In `games/Catalog.kt` raise `MODULE_VERSION` (e.g. 11 -> 12).
+3. Push. GitHub builds the module and publishes a Release (the repo must be public).
 
-## 4. Push, then install the first signed build manually (one time)
-The next push builds a signed APK and publishes it as a GitHub Release.
-Uninstall the old Pose Play from TV and phone once, then install the new APK (adb install / normal install).
+## Getting the update on the devices
+- **TV from GitHub:** Settings > Updates (first press checks, second press installs). The new games load immediately,
+  no restart. Also checked quietly at launch, with a hint on the main menu.
+- **Phone from GitHub:** Update > Update games from GitHub.
+- **Phone to TV, automatic:** when the phone connects and has newer games than the TV, it sends them by itself.
+  The first time the phone asks for the TV's **pairing PIN** (shown on the TV under Settings > Version info).
+  After that it is automatic. Wrong PIN 3 times = locked for a minute.
+- **Phone to TV, manual:** Update > Send my games to the TV now.
 
-## 5. From now on
-- Change versionCode and versionName in app/build.gradle.kts, edit RELEASE_NOTES.md, push.
-- A new Release appears. On the TV: Settings > Updates. On the phone: Update > pick an option.
-- The repo must be public (or the app can not read the releases).
-- First time only: Android asks to allow "Install unknown apps" for Pose Play.
+## Version info
+TV: Settings > Version info shows the core version, game-module version (built-in / downloaded), pairing PIN, last check.
+
+## When the core itself must change
+Only needed for camera, tracking, menu or network changes. Bump `versionCode` in `app/build.gradle.kts` and reinstall the APK
+(adb or normal install). Optional over-the-air core updates need a fixed signing key (secrets KEYSTORE_B64, KEYSTORE_PASSWORD,
+KEY_ALIAS, KEY_PASSWORD, see the old instructions in git history). If you change `CORE_API` in ModuleManager.kt, old modules stop loading.
+
+## Troubleshooting
+- "No release yet": push to the main branch and wait for the Actions run to finish (Releases appear on the repo's front page).
+- "Needs a newer app": the module needs a newer core; reinstall the APK.
+- Update not found: check the repo is public and `Updater.REPO` in Updater.kt matches your repo name.

@@ -51,11 +51,12 @@ class MainActivity : Activity() {
     @Volatile private var camStatus = ""
     @Volatile private var netStatus = ""
     @Volatile private var remoteTs = 0L
-    @Volatile private var upState = "idle"      // idle, checking, uptodate, available, downloading, installing, error, done
+    @Volatile private var upState = "idle"      // idle, checking, uptodate, module, core, downloading, installing, error, done
     @Volatile private var upText = "Check now"
     @Volatile private var banner = ""
     @Volatile private var pushText = ""
-    private var upInfo: Updater.Info? = null
+    private var upMan: Updater.Manifest? = null
+    private var pinPrompted = false
     private var crashInfo = ""
     private val ui = Handler(Looper.getMainLooper())
     private var lastCam = 0
@@ -75,8 +76,13 @@ class MainActivity : Activity() {
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {
-                val where = e.stackTrace.firstOrNull { it.className.startsWith("com.razcorp") } ?: e.stackTrace.firstOrNull()
-                prefs.edit().putString("crash", "${e.javaClass.simpleName}: ${e.message} @ $where".take(300)).commit()
+                val frames = e.stackTrace
+                val where = frames.firstOrNull { it.className.startsWith("com.razcorp") } ?: frames.firstOrNull()
+                val ed = prefs.edit().putString("crash", "${e.javaClass.simpleName}: ${e.message} @ $where".take(300))
+                // a crash inside a downloaded game module switches that module off for the next start
+                val act = ModuleManager.active
+                if (act != null && act.source == "module" && frames.any { it.className.startsWith(ModuleManager.PREFIX) }) ed.putInt("module_bad", act.version)
+                ed.commit()
             } catch (_: Throwable) {}
             old?.uncaughtException(t, e)
         }
@@ -183,72 +189,157 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Pick your TV").setItems(names) { _, i -> link?.connectBt(devs[i]) }.show()
     }
 
-    // ---------- updates ----------
-    private fun checkUpdate(silent: Boolean, onDone: ((Updater.Info?) -> Unit)? = null) {
+    // ---------- updates: game modules first, the app itself only when really needed ----------
+    private fun lastCheckText(): String {
+        val t = prefs.getLong("last_update_check", 0L)
+        if (t == 0L) return "never"
+        val m = (System.currentTimeMillis() - t) / 60000L
+        return if (m < 1) "just now" else if (m < 60) "$m min ago" else "${m / 60} h ago"
+    }
+
+    private fun versionLines(): List<String> {
+        val installed = ModuleManager.installedVersion(this)
+        val lines = ArrayList<String>()
+        lines.add("App (core):  v${Updater.installedName(this)}   build ${Updater.installedCode(this)}   module API ${ModuleManager.CORE_API}")
+        lines.add("Game modules:  v${ModuleManager.activeVersion()} (${ModuleManager.active?.source ?: "built-in"})    built-in v${ModuleManager.builtInVersion()}    downloaded ${if (installed > 0) "v$installed" else "none"}")
+        if (isTv) lines.add("Phone pairing PIN:  ${Pairing.pin(this)}    (enter it once on the phone: Update > Enter pairing PIN)")
+        lines.add("Updates:  github.com/${Updater.REPO}      last check: ${lastCheckText()}")
+        return lines
+    }
+
+    private fun checkUpdate(silent: Boolean, onDone: (() -> Unit)? = null) {
         if (upState == "checking" || upState == "downloading") return
         upState = "checking"; upText = "Checking..."
         thread {
-            var found: Updater.Info? = null
             try {
-                val inf = Updater.fetchLatest()
+                val m = Updater.fetchManifest()
                 prefs.edit().putLong("last_update_check", System.currentTimeMillis()).apply()
-                if (inf != null && inf.code > Updater.installedCode(this)) {
-                    found = inf; upInfo = inf; upState = "available"; upText = "Install v${inf.name}"; banner = "Update v${inf.name} available"
-                } else { upState = "uptodate"; upText = "Up to date"; banner = "" }
-            } catch (e: Exception) { upState = "error"; upText = if (silent) "Check now" else "No connection" }
-            ui.post { onDone?.invoke(found); if (!silent && !isTv && found == null && upState != "uptodate") toast(upText) }
+                if (m == null) { upState = "uptodate"; upText = "No update files yet"; banner = "" }
+                else {
+                    upMan = m
+                    val modNew = m.modUrl.isNotEmpty() && m.api == ModuleManager.CORE_API && m.modVersion > ModuleManager.bestVersion(this)
+                    val apk = m.apk
+                    val apkNew = apk != null && m.apkSigned && apk.code > Updater.installedCode(this)
+                    when {
+                        modNew -> { upState = "module"; upText = "Install games v${m.modVersion}"; banner = "Game update v${m.modVersion} available" }
+                        apkNew -> { upState = "core"; upText = "Install app v${apk!!.name}"; banner = "App update available" }
+                        m.api != ModuleManager.CORE_API && m.modVersion > ModuleManager.bestVersion(this) -> { upState = "uptodate"; upText = "Needs a newer app"; banner = "" }
+                        else -> { upState = "uptodate"; upText = "Up to date"; banner = "" }
+                    }
+                }
+            } catch (e: Exception) {
+                upState = "error"
+                upText = if (e.message?.contains("404") == true) "No release yet" else if (silent) "Check now" else "No internet"
+            }
+            ui.post { onDone?.invoke(); if (!silent && !isTv) toast(upText) }
         }
     }
 
-    /** TV card / phone dialog: first press checks, next press downloads and installs. */
+    /** TV card / phone: first press checks, the next one downloads and installs what was found. */
     private fun updateAction() {
-        if (upState == "available") downloadAndInstall(false) else checkUpdate(false)
+        when (upState) {
+            "module" -> installModuleFromGitHub()
+            "core" -> installCoreFromGitHub()
+            else -> checkUpdate(false)
+        }
     }
 
-    private fun downloadAndInstall(thenPush: Boolean) {
-        val inf = upInfo ?: return
-        if (!thenPush && !Updater.canInstall(this)) {
-            Updater.openInstallSettings(this); upText = "Allow installs, then retry"
-            toast("Allow 'Install unknown apps' for Pose Play, then try again"); return
-        }
-        if (thenPush && (link?.tvVersion ?: 0) == 0) { toast("Connect to the TV first"); return }
+    private fun installModuleFromGitHub() {
+        val m = upMan ?: return
         upState = "downloading"; upText = "Downloading 0%"
         thread {
             try {
-                val f = Updater.download(this, inf) { p -> upText = "Downloading $p%" }
-                if (thenPush) { upState = "available"; upText = "Install v${inf.name}"; pushFile(f, inf.code) }
-                else { upState = "installing"; upText = "Installing..."; Updater.install(this, f) }
+                val f = File(File(cacheDir, "updates").apply { mkdirs() }, "dl-games.jar")
+                Updater.downloadFile(m.modUrl, f) { p -> upText = "Downloading $p%" }
+                if (m.modSha.isNotEmpty() && Updater.sha256(f) != m.modSha.lowercase()) throw java.io.IOException("Checksum mismatch")
+                if (ModuleManager.install(this, f, m.modVersion)) {
+                    upState = "done"; upText = "Games v${m.modVersion} ready"; banner = ""
+                    ui.post { game?.reloadGames(); maybeAutoPush() }
+                } else { upState = "error"; upText = "Module rejected" }
             } catch (e: Exception) { upState = "error"; upText = "Download failed" }
         }
     }
 
-    private fun pushFile(f: File, code: Int) {
-        val l = link
-        if (l == null || l.tvVersion == 0) { toast("Connect to the TV first"); return }
+    private fun installCoreFromGitHub() {
+        val apk = upMan?.apk ?: return
+        if (!Updater.canInstall(this)) {
+            Updater.openInstallSettings(this); upText = "Allow installs, then retry"
+            toast("Allow 'Install unknown apps' for Pose Play, then try again"); return
+        }
+        upState = "downloading"; upText = "Downloading app 0%"
         thread {
-            pushText = "Sending update to TV 0%"
-            val ok = l.sendFile(f, code) { p -> pushText = "Sending update to TV $p%" }
-            pushText = if (ok) "Update sent - confirm on the TV" else "Could not send the update"
-            ui.postDelayed({ pushText = "" }, 8000)
+            try {
+                val f = File(File(cacheDir, "updates").apply { mkdirs() }, "update-${apk.code}.apk")
+                Updater.downloadFile(apk.url, f) { p -> upText = "Downloading app $p%" }
+                upState = "installing"; upText = "Installing..."
+                Updater.install(this, f)
+            } catch (e: Exception) { upState = "error"; upText = "Download failed" }
         }
     }
 
-    private fun pushOwnApk() = pushFile(File(applicationInfo.sourceDir), Updater.installedCode(this))
+    // ----- phone -> TV: modules travel over the link, protected by the TV's pairing PIN -----
+    private fun maybeAutoPush() {
+        val l = link ?: return
+        if (isTv || l.tvModule <= 0 || l.tvApi != ModuleManager.CORE_API) return
+        if (ModuleManager.bestVersion(this) > l.tvModule) pushModules(true)
+    }
+
+    private fun pushModules(auto: Boolean) {
+        val l = link
+        if (l == null || l.tvModule <= 0) { if (!auto) toast("Connect to the TV first"); return }
+        val pin = prefs.getString("tv_pin", null)
+        if (pin == null) {
+            if (auto && pinPrompted) return
+            pinPrompted = true
+            askPin { pushModules(auto) }
+            return
+        }
+        val sh = ModuleManager.shareable(this)
+        if (sh == null) { if (!auto) toast("This phone has no module file to send"); return }
+        thread {
+            pushText = "Sending games v${sh.second} to TV 0%"
+            val ok = l.sendModule(sh.first, sh.second, ModuleManager.CORE_API, Pairing.key(pin)) { p -> pushText = "Sending games v${sh.second} to TV $p%" }
+            if (!ok) { pushText = "Could not send games"; ui.postDelayed({ pushText = "" }, 6000) }
+        }
+    }
+
+    private fun handlePushResult(st: Int) {
+        pushText = when (st) {
+            1 -> "Games updated on the TV"
+            0 -> { prefs.edit().remove("tv_pin").apply(); ui.post { askPin { pushModules(false) } }; "Wrong PIN" }
+            2 -> "TV needs a newer app first"
+            3 -> "Too many wrong PINs - wait a minute"
+            5 -> "TV already has these games"
+            else -> "TV could not load the games"
+        }
+        ui.postDelayed({ pushText = "" }, 6000)
+    }
+
+    private fun askPin(then: (() -> Unit)? = null) {
+        val et = EditText(this); et.inputType = InputType.TYPE_CLASS_NUMBER; et.setText(prefs.getString("tv_pin", "") ?: "")
+        AlertDialog.Builder(this).setTitle("Pairing PIN from the TV")
+            .setMessage("On the TV open Settings - the 4-digit pairing PIN is shown under Version info.").setView(et)
+            .setPositiveButton("OK") { _, _ ->
+                val pin = et.text.toString().trim()
+                if (pin.length >= 4) { prefs.edit().putString("tv_pin", pin).apply(); then?.invoke() }
+            }.setNegativeButton("Cancel", null).show()
+    }
 
     private fun showUpdateDialog() {
-        val tv = link?.tvVersion ?: 0
-        val title = "This phone: build ${Updater.installedCode(this)}    TV: ${if (tv > 0) "build $tv" else "not connected"}"
-        val items = arrayOf("Update this phone from GitHub", "Send this phone's app to the TV", "Download the latest from GitHub and send it to the TV")
+        val tvm = link?.tvModule ?: 0
+        val title = "Phone: games v${ModuleManager.bestVersion(this)}   TV: ${if (tvm > 0) "games v$tvm" else "not connected"}"
+        val items = arrayOf("Update games from GitHub", "Send my games to the TV now", "Enter the TV's pairing PIN", "Update the app itself (rarely needed)")
         AlertDialog.Builder(this).setTitle(title).setItems(items) { _, i ->
             when (i) {
-                0 -> checkUpdate(false) { inf -> if (inf != null) downloadAndInstall(false) else toast("This phone is up to date") }
-                1 -> pushOwnApk()
-                else -> checkUpdate(false) { inf -> if (inf != null) downloadAndInstall(true) else toast("No newer version on GitHub - try option 2") }
+                0 -> checkUpdate(false) { if (upState == "module") installModuleFromGitHub() }
+                1 -> { pinPrompted = false; pushModules(false) }
+                2 -> askPin()
+                else -> checkUpdate(false) { if (upState == "core") installCoreFromGitHub() else toast("No newer signed app on GitHub") }
             }
         }.show()
     }
 
-    /** TV: the phone pushed an APK over the link. */
+    /** TV: an app file arrived from the phone (only needed for core updates). */
     private fun onPushedApk(f: File) {
         ui.post {
             if (Updater.canInstall(this)) {
@@ -261,15 +352,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /** TV: a games module arrived from the phone and passed the PIN check. Installed here, then hot-loaded. */
+    private fun onModuleFile(f: File, ver: Int): Boolean {
+        val ok = ModuleManager.install(this, f, ver)
+        if (ok) ui.post { game?.reloadGames(); toast("Games updated to v$ver") }
+        return ok
+    }
+
     // ---------- shared ----------
     private fun begin() {
         if (started) return
         started = true
         pose = PoseRunner(this, if (isTv) 2 else 4, ::onLocalPose) { camStatus = it }
         if (isTv) {
-            server = TvServer(this, ::onRemotePose, ::onRemoteCmd, ::onPushedApk) { netStatus = it }.also { it.start() }
+            server = TvServer(this, ::onRemotePose, ::onRemoteCmd, ::onPushedApk, ::onModuleFile) { netStatus = it }.also { it.start() }
         } else {
-            link = PhoneLink { netStatus = it }.also { it.start() }
+            link = PhoneLink { netStatus = it }.also { l ->
+                l.onHello = { ui.post { maybeAutoPush() } }
+                l.onPushResult = { st -> ui.post { handlePushResult(st) } }
+                l.start()
+            }
             netStatus = "Not connected - tap Connect"
             prefs.getString("ip", null)?.takeIf { it.count { c -> c == '.' } == 3 }?.let { link?.connectWifi(it) }
         }
@@ -286,6 +388,7 @@ class MainActivity : Activity() {
                 game?.info = txt; game?.cameraLabel = if (useUvc) "UVC" else "Camera2"
                 game?.updateLabel = upText; game?.updateBanner = banner
                 game?.versionLabel = "Pose Play v${Updater.installedName(this@MainActivity)}   (build ${Updater.installedCode(this@MainActivity)})"
+                game?.versionLines = versionLines()
                 overlay?.info = txt
                 val st: Pair<String, Int> = when {
                     pushText.isNotEmpty() -> Pair(pushText, Theme.sky)

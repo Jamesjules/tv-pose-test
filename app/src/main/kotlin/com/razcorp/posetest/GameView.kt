@@ -33,22 +33,24 @@ class GameView(ctx: Context) : View(ctx) {
     @Volatile var updateLabel: String = "Check now"
     @Volatile var updateBanner: String = ""
     @Volatile var versionLabel: String = ""
+    @Volatile var versionLines: List<String> = emptyList()
+    private var pendingReload = false
+    private var createdAt = SystemClock.elapsedRealtime()
+    private var stableMarked = false
     var onToggleCamera: (() -> Unit)? = null
     var onUpdate: (() -> Unit)? = null
     var onExit: (() -> Unit)? = null
 
     private val prefs = ctx.getSharedPreferences("posetest", 0)
     private val tracker = Tracker()
-    private val games: List<Game> = listOf(
-        BubbleGame(), FruitGame(), DodgeGame(), FitnessGame(true), WorkoutGame(), BalloonGame(),
-        MemoryGame(), MoleGame(), CatchGame(), QuizGame(), PoseGame(), MusicGame())
+    private var games: List<Game> = ModuleManager.loadGames(ctx).games
     private var selected = 0
     private var current: Game? = null
     private var inSettings = false
     private var setSel = 0
     private var menuAt = 0L
-    private val cardStart = LongArray(16)
-    private val cardScale = FloatArray(16) { 1f }
+    private val cardStart = LongArray(32)
+    private val cardScale = FloatArray(32) { 1f }
     private var hoverIdx = -1
     private var savedResult = false
     private var newBest = false
@@ -119,6 +121,7 @@ class GameView(ctx: Context) : View(ctx) {
     // ---------- state ----------
     fun backToMenu() {
         current = null; inSettings = false; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L)
+        if (pendingReload) reloadGames()
         paused = false; GameClock.resume(); Fx.clear(); fade()
     }
 
@@ -129,6 +132,14 @@ class GameView(ctx: Context) : View(ctx) {
         selected = i; current = g
         g.reset(now, tracker.players(SystemClock.elapsedRealtime()))
         savedResult = false; newBest = false; lastCount = -1; goPlayed = false; confettiDone = false; cardStart.fill(0L); pauseHoverStart = 0L
+    }
+
+    /** Hot-loads the newest game module. Waits until you are back in the menu if a game is running. */
+    fun reloadGames() {
+        if (current != null) { pendingReload = true; return }
+        games = ModuleManager.loadGames(context).games
+        selected = selected.coerceIn(0, games.size + 1); cardScale.fill(1f)
+        pendingReload = false; stableMarked = false; createdAt = SystemClock.elapsedRealtime(); fade()
     }
 
     private fun openSettings() { inSettings = true; setSel = 0; menuAt = SystemClock.elapsedRealtime(); cardStart.fill(0L); fade(); Sfx.select() }
@@ -439,6 +450,7 @@ class GameView(ctx: Context) : View(ctx) {
     }
 
     private fun drawMenu(c: Canvas, w: Float, h: Float, now: Long, players: List<Player>) {
+        if (!stableMarked && now - max(menuAt, createdAt) > 5000L) { stableMarked = true; ModuleManager.markStable(context) }
         if (titleShader == null || titleShaderW != w) {
             titleShader = LinearGradient(w * 0.07f, 0f, w * 0.42f, 0f, Theme.sky, Theme.coral, Shader.TileMode.CLAMP); titleShaderW = w
         }
@@ -465,8 +477,10 @@ class GameView(ctx: Context) : View(ctx) {
         val total = games.size + 2
         val cols = 7
         val margin = w * 0.04f; val gap = w * 0.012f
-        val cw = (w - 2 * margin - gap * (cols - 1)) / cols; val ch = h * 0.225f
+        val cw = (w - 2 * margin - gap * (cols - 1)) / cols
+        val rowsN = (total + cols - 1) / cols
         val top = h * 0.2f; val rowGap = h * 0.02f
+        val ch = if (rowsN <= 2) h * 0.225f else (h * 0.48f - (rowsN - 1) * rowGap) / rowsN
         val rects = (0 until total).map { i ->
             val r = i / cols; val cc = i % cols
             RectF(margin + cc * (cw + gap), top + r * (ch + rowGap), margin + cc * (cw + gap) + cw, top + r * (ch + rowGap) + ch)
@@ -559,6 +573,12 @@ class GameView(ctx: Context) : View(ctx) {
             if (values[i].isNotEmpty()) fitText(c, values[i], r.centerX(), r.top + r.height() * 0.62f, h * 0.052f, cw - 24f, if (values[i] == "OFF" || values[i] == "Off") Color.rgb(200, 120, 120) else Color.rgb(140, 240, 160))
             if (hints[i].isNotEmpty()) fitText(c, hints[i], r.centerX(), r.top + r.height() * 0.86f, h * 0.021f, cw - 24f, Theme.muted)
         }
+        // version and module info
+        val vp = RectF(w * 0.08f, h * 0.65f, w * 0.92f, h * 0.89f)
+        fill.color = withAlpha(Color.rgb(6, 10, 24), 150); c.drawRoundRect(vp, 26f, 26f, fill)
+        ltext(c, "Version info", vp.left + 28f, vp.top + h * 0.045f, h * 0.03f, Theme.sun)
+        var vy = vp.top + h * 0.088f
+        for (l in versionLines) { ltext(c, l, vp.left + 28f, vy, h * 0.0225f, Theme.cream); vy += h * 0.036f }
         val curs = cursorsFor(players, w, h)
         val sel = if (SystemClock.elapsedRealtime() - menuAt > 800L) dwellSelect(c, now, show, hit, curs.map { it.pt }) else -1
         if (hoverIdx >= 0) setSel = hoverIdx

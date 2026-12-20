@@ -1,4 +1,4 @@
-name: Build APKs
+name: Build app + game modules
 on:
   push:
   workflow_dispatch:
@@ -20,12 +20,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Read version
+      - name: Read versions
         id: ver
         run: |
           echo "code=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
           echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
-      - name: Prepare signing key (if configured)
+          echo "mod=$(grep -oP 'MODULE_VERSION = \K[0-9]+' app/src/main/kotlin/com/razcorp/posetest/games/Catalog.kt)" >> "$GITHUB_OUTPUT"
+          echo "api=$(grep -oP 'CORE_API = \K[0-9]+' app/src/main/kotlin/com/razcorp/posetest/ModuleManager.kt)" >> "$GITHUB_OUTPUT"
+      - name: Prepare app signing key (optional)
         env:
           KS: ${{ secrets.KEYSTORE_B64 }}
         run: |
@@ -37,26 +39,60 @@ jobs:
         run: |
           mkdir -p app/src/main/assets
           curl -L -o app/src/main/assets/pose_landmarker_lite.task https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task
-      - name: Build (Camera2)
+      - name: Compile
+        run: gradle :app:compileDebugKotlin --no-daemon
+      - name: Build the game module (games package -> jar)
+        continue-on-error: true
+        run: |
+          set -e
+          mkdir -p out
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          PLATFORM=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
+          CLS=app/build/tmp/kotlin-classes/debug
+          STD=$(find "$HOME/.gradle" -name 'kotlin-stdlib-1.9*.jar' ! -name '*sources*' | head -1)
+          rm -rf work && mkdir -p work/cp work/dex
+          cp -r "$CLS"/. work/cp/
+          rm -rf work/cp/com/razcorp/posetest/games
+          find "$CLS/com/razcorp/posetest/games" -name '*.class' > work/classes.txt
+          "$BT/d8" --release --min-api 24 --lib "$PLATFORM/android.jar" --classpath work/cp --classpath "$STD" --output work/dex $(cat work/classes.txt)
+          (cd work/dex && zip -q "$GITHUB_WORKSPACE/out/pose-play-games-${{ steps.ver.outputs.mod }}.jar" classes.dex)
+          mkdir -p app/src/main/assets/modules
+          cp "out/pose-play-games-${{ steps.ver.outputs.mod }}.jar" app/src/main/assets/modules/games.jar
+      - name: Build the app (Camera2)
         run: |
           gradle assembleDebug --no-daemon
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/pose-play-${{ steps.ver.outputs.code }}.apk
-      - name: Build (with UVC / USB direct)
+      - name: Build the app (with UVC / USB direct)
         continue-on-error: true
         run: |
           gradle clean assembleDebug -PwithUvc=true --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk out/pose-play-uvc.apk
-      - name: Publish GitHub release (only with a fixed signing key)
-        if: env.KEYSTORE_PATH != '' && github.ref == 'refs/heads/main'
+      - name: Write modules.json
+        run: |
+          python3 - <<'PY'
+          import json, os, hashlib
+          mod = ${{ steps.ver.outputs.mod }}; code = ${{ steps.ver.outputs.code }}; api = ${{ steps.ver.outputs.api }}
+          f = "out/pose-play-games-%d.jar" % mod
+          m = {"api": api, "apk": {"build": code, "name": "${{ steps.ver.outputs.name }}", "file": "pose-play-%d.apk" % code, "signed": bool(os.environ.get("KEYSTORE_PATH"))}}
+          if os.path.exists(f):
+              m["module"] = {"version": mod, "file": os.path.basename(f), "sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}
+          json.dump(m, open("out/modules.json", "w"), indent=1)
+          print(open("out/modules.json").read())
+          PY
+      - name: Publish GitHub release
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.ver.outputs.name }}
-          name: Pose Play ${{ steps.ver.outputs.name }}
+          tag_name: v${{ steps.ver.outputs.name }}-m${{ steps.ver.outputs.mod }}
+          name: Pose Play ${{ steps.ver.outputs.name }} - games ${{ steps.ver.outputs.mod }}
           body_path: RELEASE_NOTES.md
-          files: out/pose-play-${{ steps.ver.outputs.code }}.apk
+          files: |
+            out/pose-play-${{ steps.ver.outputs.code }}.apk
+            out/pose-play-games-${{ steps.ver.outputs.mod }}.jar
+            out/modules.json
           make_latest: true
       - uses: actions/upload-artifact@v4
         with:
-          name: apks
-          path: out/*.apk
+          name: apks-and-modules
+          path: out/*

@@ -3,3 +3,5 @@ build/
 local.properties
 .idea/
 app/src/main/assets/*.task
+
+app/src/main/assets/modules/
