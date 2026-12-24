@@ -1,0 +1,64 @@
+Privacy Policy
+
+Effective Date: December 24, 2026
+
+Developer: Raz corp (raz-corp.com)
+
+App: tv-pose-play
+
+1. Overview
+   Raz corp ("we," "our," or "us") values your privacy. tv-pose-play is designed to work with minimal data exposure: we do not collect, store, or transmit your personal information to our servers. 
+   Depending on the version you use, the app operates either as an ad-supported trial or as a completely offline full version.
+
+2. Camera Usage & Pose Tracking
+   Local Processing Only: When using the camera (either on your phone or directly on your TV) for motion and pose tracking of up to 4 people, all video feeds and body-tracking data are processed strictly 
+   in real time on your device.
+   No Recording or Uploading: We do not record, save, store, or upload any photos, videos, or biometric/pose data to external servers. Camera frames are discarded immediately after processing.
+
+3. Data Collection by Version
+    Full Version (Offline Mode)
+    If you purchase the full version, tv-pose-play can run completely offline.
+    No internet connection is required to play, no advertisements are shown, and no third-party advertising SDKs are active.
+
+Trial Version (Ad-Supported Mode)
+
+    The trial version is supported by Google AdMob (Google Ads). To continue using the app in trial mode, you may be required to view advertisements periodically.
+    While we do not collect your personal data, Google AdMob may automatically collect and process certain device and usage information to serve, personalize, and measure ads. This can include:
+
+        Advertising ID (e.g., Google Advertising ID)
+
+        IP address and approximate location (derived from IP)
+
+        Device information (model, operating system version, language settings)
+
+        App interaction and ad performance diagnostics (e.g., ad impressions, clicks, crash logs)
+
+        For more information on how Google uses data from apps that use its services, please review Google’s Privacy & Terms and Google’s Privacy Policy.
+        
+4. In-App Purchases & Modular Game Updates
+
+    Payments: Purchases to unlock the full version are processed directly through the Google Play Store (or applicable app store). We do not collect or have access to your credit card or banking details.
+
+    Game Module Updates: The app supports separate game module updates (via the games/ folder) so new games can be added without reinstalling the app. Downloading these updates requires an internet connection
+    but does not send personal data back to us.
+
+5. Children’s Privacy
+   Our app does not knowingly collect personal information from children under the age of 13. In the ad-supported trial version, third-party ad networks (Google AdMob) are governed by their own privacy policies
+   and age-appropriate ad settings.
+   
+6. Managing Your Privacy & Ads
+
+    You can opt out of personalized advertising or reset your Advertising ID at any time through your device’s Settings > Google > Ads menu.
+
+    You can eliminate all ad-related data collection and run tv-pose-play completely offline by purchasing the full version.
+
+7. Changes to This Policy
+  We may update this Privacy Policy from time to time to reflect app updates or legal requirements. Any changes will be posted on this page with an updated effective date.
+  
+8. Contact Us
+
+If you have any questions about this Privacy Policy, please contact us at:
+
+    Website: https://raz-corp.com
+
+    Email: razcorp86@gmail.com
