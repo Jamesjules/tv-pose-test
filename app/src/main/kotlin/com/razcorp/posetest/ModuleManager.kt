@@ -19,7 +19,7 @@ class ChildFirstDexLoader(dexPath: String, optDir: String, parent: ClassLoader, 
     DexClassLoader(dexPath, optDir, null, parent) {
     override fun loadClass(name: String, resolve: Boolean): Class<*> {
         if (name.startsWith(prefix)) {
-            synchronized(getClassLoadingLock(name)) {
+            synchronized(this) {
                 var c: Class<*>? = findLoadedClass(name)
                 if (c == null) { try { c = findClass(name) } catch (_: ClassNotFoundException) {} }
                 if (c != null) { if (resolve) resolveClass(c); return c }

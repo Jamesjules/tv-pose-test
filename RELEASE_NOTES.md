@@ -8,3 +8,5 @@ New games (module update, no app reinstall needed):
 - Math Rush - pop the right answer (maths and missing letters)
 - Star Tracer - touch numbered dots to draw shapes
 - Beat Punch - rhythm boxing with the drum kit sounds
+
+Build fix: the game-module loader no longer uses a class-loader method that Android does not expose (caused the "Compile" step to fail).
